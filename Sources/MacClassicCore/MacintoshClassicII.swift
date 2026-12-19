@@ -439,7 +439,7 @@ public struct ClassicIIBus: M68KBus {
         return UInt16(try readByte(at: address)) << 8 | UInt16(try readByte(at: address &+ 1))
     }
 
-    public mutating func readLong(at address: UInt32) throws -> UInt32 {
+    public mutating func longRead(at address: UInt32) throws -> UInt32 {
         UInt32(try readWord(at: address)) << 16 | UInt32(try readWord(at: address &+ 2))
     }
 

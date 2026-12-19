@@ -52,7 +52,7 @@ struct ExperimentalVideoROMTests {
         #expect(try rom() == original)
         #expect(try bus.readWord(at: 0x401C68) == 0x6008)
         #expect(try bus.readWord(at: 0x400000 + 1482) == 0x4EB9)
-        #expect(try bus.readLong(at: 0x400000 + 1484) == 0x530000)
+        #expect(try bus.longRead(at: 0x400000 + 1484) == 0x530000)
         for offset: UInt32 in [1490, 4272, 4528, 4568, 4586] {
             #expect(try bus.readWord(at: 0x400000 + offset) == 100)
         }
@@ -62,8 +62,8 @@ struct ExperimentalVideoROMTests {
         for offset: UInt32 in [1550, 2254, 4268, 102304] {
             #expect(try bus.readWord(at: 0x400000 + offset) == 800)
         }
-        #expect(try bus.readLong(at: 0x400000 + 4258) == 0x540000)
-        #expect(try bus.readLong(at: 0x400000 + 4276) == 60_000)
+        #expect(try bus.longRead(at: 0x400000 + 4258) == 0x540000)
+        #expect(try bus.longRead(at: 0x400000 + 4276) == 60_000)
         #expect(try bus.readWord(at: 0x400000 + 101890) == 0x7064)
         #expect(try bus.readWord(at: 0x400000 + 102084) == 0x7A64)
         var altered = original
@@ -85,9 +85,9 @@ struct ExperimentalVideoROMTests {
         try bus.writeByte(1, at: 0x54EA5F)
         // QuickDraw performs a lookahead read immediately after the visible bitmap.
         try bus.writeLong(0x12345678, at: 0x54EA60)
-        #expect(try bus.readLong(at: 0x54EA60) == 0x12345678)
+        #expect(try bus.longRead(at: 0x54EA60) == 0x12345678)
         try bus.writeLong(0x89ABCDEF, at: 0xAB57FFFC)
-        #expect(try bus.readLong(at: 0x57FFFC) == 0x89ABCDEF)
+        #expect(try bus.longRead(at: 0x57FFFC) == 0x89ABCDEF)
         #expect(bus.overlayEnabled)
         let pixels = bus.screenPixels()
         #expect(pixels.count == 480_000)
@@ -112,7 +112,7 @@ struct ExperimentalVideoROMTests {
         bus.resetDevices()
         #expect(bus.overlayEnabled)
         #expect(bus.screenPixels() == pixels)
-        #expect(try bus.readLong(at: 0x54EA60) == 0x12345678)
+        #expect(try bus.longRead(at: 0x54EA60) == 0x12345678)
         #expect(try bus.readByte(at: 0x580001) == 0) // SCSI, not video memory.
     }
 
@@ -129,11 +129,11 @@ struct ExperimentalVideoROMTests {
         for offset: UInt32 in [1550, 2254, 4268, 102304] {
             #expect(try bus.readWord(at: 0x400000 + offset) == 1024)
         }
-        #expect(try bus.readLong(at: 0x400000 + 4276) == 98_304)
+        #expect(try bus.longRead(at: 0x400000 + 4276) == 98_304)
         #expect(try bus.readWord(at: 0x400000 + 101886) == 0x4EB9)
-        #expect(try bus.readLong(at: 0x400000 + 101888) == 0x53000A)
+        #expect(try bus.longRead(at: 0x400000 + 101888) == 0x53000A)
         #expect(try bus.readWord(at: 0x400000 + 102084) == 0x4EB9)
-        #expect(try bus.readLong(at: 0x400000 + 102086) == 0x530016)
+        #expect(try bus.longRead(at: 0x400000 + 102086) == 0x530016)
         // A low-memory write releases the bus's boot overlay before helper execution.
         try bus.writeByte(0, at: 0x10000)
         #expect(!bus.overlayEnabled)
@@ -153,7 +153,7 @@ struct ExperimentalVideoROMTests {
         try bus.writeLong(0x12345678, at: 0x088C)
         try cpu.step(memory: &bus)
         try cpu.step(memory: &bus)
-        #expect(try bus.readLong(at: 0x540000) == 0x12345678)
+        #expect(try bus.longRead(at: 0x540000) == 0x12345678)
         #expect(cpu[address: 1] == 0x540080)
         cpu.programCounter = 0x400000 + 102084
         cpu[data: 5] = 0xFFFFFFFF
@@ -175,7 +175,7 @@ struct ExperimentalVideoROMTests {
             try bus.writeByte(byte, at: 0x540000 + offset)
         }
         try bus.writeLong(0x12345678, at: 0x558000)
-        #expect(try bus.readLong(at: 0x558000) == 0x12345678)
+        #expect(try bus.longRead(at: 0x558000) == 0x12345678)
         let pixels = bus.screenPixels()
         #expect(pixels.count == 786_432)
         #expect(pixels.enumerated().filter { $0.element == 0 }.map(\.offset) == [0, 1023, 1024, 785408, 786431])

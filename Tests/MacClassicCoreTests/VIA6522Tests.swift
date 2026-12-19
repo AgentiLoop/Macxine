@@ -163,7 +163,7 @@ private func romBytes() -> [UInt8] {
     }
     #expect(machine.cpu[data: 7] == 1, "steps \(steps) PC \(machine.cpu.programCounter) SR \(machine.cpu.statusRegister) IER \(machine.bus.via.interruptEnable) IFR \(machine.bus.via.interruptFlags) T1 \(machine.bus.via.timer1Counter) d7 \(machine.cpu[data: 7])")
     #expect(try machine.bus.readWord(at: 0x2000 - 6) == 0x2000) // stacked SR
-    #expect(try machine.bus.readLong(at: 0x2000 - 4) == 0x40011C) // after STOP
+    #expect(try machine.bus.longRead(at: 0x2000 - 4) == 0x40011C) // after STOP
     try machine.step() // stop #$2700 in the handler
     #expect(machine.cpu.isStopped)
     #expect(machine.cpu.statusRegister == 0x2700)

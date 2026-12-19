@@ -36,7 +36,7 @@ import Foundation
                         try bytes.writeByte(UInt8(truncatingIfNeeded: value >> (8 * (size - 1 - index))),
                                             at: address + UInt32(index))
                     }
-                    let actual = size == 2 ? UInt32(try wide.readWord(at: address)) : try wide.readLong(at: address)
+                    let actual = size == 2 ? UInt32(try wide.readWord(at: address)) : try wide.longRead(at: address)
                     var expected: UInt32 = 0
                     for index in 0..<size { expected = expected << 8 | UInt32(try bytes.readByte(at: address + UInt32(index))) }
                     #expect(actual == expected)
@@ -54,13 +54,13 @@ import Foundation
     var bus = try Quadra700Bus(rom: [UInt8](repeating: 0, count: Quadra700Bus.romSize))
     for drive: UInt32 in 0...7 {
         try bus.writeLong(drive, at: 0xF980_001C)
-        #expect(try bus.readLong(at: 0xF980_001C) == 1)
+        #expect(try bus.longRead(at: 0xF980_001C) == 1)
     }
     bus.video.monitor = .rgb1024x768
     // The ROM extension reuses color two-page sense 0, inverted.
     for drive: UInt32 in 0...7 {
         try bus.writeLong(drive, at: 0xF980_001C)
-        #expect(try bus.readLong(at: 0xF980_001C) == 7)
+        #expect(try bus.longRead(at: 0xF980_001C) == 7)
     }
 }
 
@@ -158,7 +158,7 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
                 let before = machine.cpu
                 try withUnsafeMutablePointer(to: &machine.bus) { base in
                     var memory = MC68040TranslatingBus(base: base, cpu: before, supervisor: true)
-                    let handle = try memory.readLong(at: 0x08A4)
+                    let handle = try memory.longRead(at: 0x08A4)
                     try memory.writeWord(0xFFFF, at: stack - 2) // OSErr result
                     try memory.writeLong(handle, at: stack - 6)
                     try memory.writeWord(UInt16(depth), at: stack - 8)
@@ -180,13 +180,13 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
                 let cpu = machine.cpu
                 try withUnsafeMutablePointer(to: &machine.bus) { base in
                     var memory = MC68040TranslatingBus(base: base, cpu: cpu, supervisor: true)
-                    let handle = try memory.readLong(at: 0x08A4)
-                    let device = try memory.readLong(at: handle)
+                    let handle = try memory.longRead(at: 0x08A4)
+                    let device = try memory.longRead(at: handle)
                     let bottom = try memory.readWord(at: device + 38)
                     let right = try memory.readWord(at: device + 40)
                     #expect(try memory.readWord(at: stack - 2) == 0)
-                    let pixmapHandle = try memory.readLong(at: device + 22)
-                    let pixmap = try memory.readLong(at: pixmapHandle)
+                    let pixmapHandle = try memory.longRead(at: device + 22)
+                    let pixmap = try memory.longRead(at: pixmapHandle)
                     #expect(try memory.readWord(at: pixmap + 32) == depth)
                     print("Guest GDevice bounds: \(right)x\(bottom)")
                     print("Guest SetDepth result: \(base.pointee.video.bitsPerPixel)bpp, result \(try memory.readWord(at: stack - 2)), PixMap \(try memory.readWord(at: pixmap + 32)), rowBytes \(try memory.readWord(at: pixmap + 4) & 0x3FFF), DAFB base \(base.pointee.video.base) stride \(base.pointee.video.rowBytes)")
@@ -243,7 +243,7 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
     #expect(throws: Quadra700BusFault(faultAddress: 0xF920_0000, faultIsWrite: false)) { try bus.readByte(at: 0xF920_0000) }
     bus.video.monitor = .rgb1024x768
     try bus.writeLong(0xCAFE_F00D, at: 0xF93F_FFFC)
-    #expect(try bus.readLong(at: 0xF93F_FFFC) == 0xCAFE_F00D)
+    #expect(try bus.longRead(at: 0xF93F_FFFC) == 0xCAFE_F00D)
     #expect(bus.video.vramCapacity == 4 * 1024 * 1024)
 }
 
@@ -359,11 +359,11 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
     var bus = try Quadra700Bus(rom: [UInt8](repeating: 0, count: Quadra700Bus.romSize))
     #expect(DAFB.vramSize == 2 * 1024 * 1024)
     try bus.writeLong(0x1234_5678, at: 0xF91F_FFFC)
-    #expect(try bus.readLong(at: 0xF91F_FFFC) == 0x1234_5678)
+    #expect(try bus.longRead(at: 0xF91F_FFFC) == 0x1234_5678)
     try bus.writeLong(0x80, at: 0xF980_0008) // stride 512 bytes
-    #expect(try bus.readLong(at: 0xF980_0008) == 0x80 && bus.video.stride == 512)
-    #expect(try bus.readLong(at: 0xF980_002C) >> 9 == 1) // DAFB version 1
-    #expect(try bus.readLong(at: 0xF980_001C) == 1)    // Hi-Res monitor sense 6, inverted
+    #expect(try bus.longRead(at: 0xF980_0008) == 0x80 && bus.video.stride == 512)
+    #expect(try bus.longRead(at: 0xF980_002C) >> 9 == 1) // DAFB version 1
+    #expect(try bus.longRead(at: 0xF980_001C) == 1)    // Hi-Res monitor sense 6, inverted
     try bus.writeLong(5, at: 0xF980_0200)                // palette address 5
     for c: UInt32 in [0x11, 0x22, 0x33] { try bus.writeLong(c, at: 0xF980_0210) }
     #expect(bus.video.palette[5] == 0x112233)
@@ -372,9 +372,9 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
     try bus.writeLong(5, at: 0xF980_0104)                // VBL + cursor interrupt enable
     bus.frameTick()
     #expect(bus.video.interruptRequested && bus.via2.inputA & 0x40 == 0)
-    #expect(try bus.readLong(at: 0xF980_0108) == 5)
-    _ = try bus.readLong(at: 0xF980_0114)                // clear VBL
-    _ = try bus.readLong(at: 0xF980_010C)                // clear cursor
+    #expect(try bus.longRead(at: 0xF980_0108) == 5)
+    _ = try bus.longRead(at: 0xF980_0114)                // clear VBL
+    _ = try bus.longRead(at: 0xF980_010C)                // clear cursor
     #expect(!bus.video.interruptRequested)
 }
 

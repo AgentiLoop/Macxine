@@ -58,7 +58,7 @@ private func classicSerialSession(_ machine: inout MacintoshClassic) throws -> S
         try machine.step()
     }
     guard origin != 0 else { throw SerialError(description: "the Classic did not reach an event call") }
-    let base = (try machine.bus.readLong(at: 0x824) & 0x00FF_FFFF) + 64 * 336
+    let base = (try machine.bus.longRead(at: 0x824) & 0x00FF_FFFF) + 64 * 336
     let results = base + 64, name = base + 72, buffer = base + 80, block = base + 96
     var code: [UInt16] = [0x48E7, 0xFFFE]                 // MOVEM.L D0-D7/A0-A6,-(A7)
     func lea(_ target: UInt32, register: UInt16) {        // LEA target(PC),An
@@ -107,13 +107,13 @@ private func classicSerialSession(_ machine: inout MacintoshClassic) throws -> S
         if try machine.bus.readWord(at: results + 6) == 0x4F4B, pc == origin { done = true; break }
     }
     guard done else {
-        throw SerialError(description: "the Classic's Serial Driver calls did not return: PC \(String(machine.cpu.programCounter, radix: 16)), results \(String(try machine.bus.readLong(at: results), radix: 16))")
+        throw SerialError(description: "the Classic's Serial Driver calls did not return: PC \(String(machine.cpu.programCounter, radix: 16)), results \(String(try machine.bus.longRead(at: results), radix: 16))")
     }
     session.open = Int16(bitPattern: try machine.bus.readWord(at: results))
     session.write = Int16(bitPattern: try machine.bus.readWord(at: results + 2))
     session.close = Int16(bitPattern: try machine.bus.readWord(at: results + 4))
     session.reference = Int16(bitPattern: try machine.bus.readWord(at: block + 24))
-    session.written = try machine.bus.readLong(at: block + 40)
+    session.written = try machine.bus.longRead(at: block + 40)
     for offset in 0..<screen.count { try machine.bus.writeByte(screen[offset], at: base + UInt32(offset)) }
     return session
 }
@@ -158,7 +158,7 @@ private func quadraSerialSession(_ machine: inout Quadra700) throws -> SerialSes
     try withUnsafeMutablePointer(to: &machine.bus) { pointer in
         var memory = MC68040TranslatingBus(base: pointer, cpu: cpu, supervisor: true)
         session.reference = Int16(bitPattern: try memory.readWord(at: base + 24))
-        session.written = try memory.readLong(at: base + 40)
+        session.written = try memory.longRead(at: base + 40)
     }
     machine.cpu = before
     return session

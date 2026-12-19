@@ -492,7 +492,7 @@ public struct Quadra700Bus: M68KBus {
         return UInt16(high) << 8 | UInt16(try readByte(at: address &+ 1))
     }
 
-    public mutating func readLong(at address: UInt32) throws -> UInt32 {
+    public mutating func longRead(at address: UInt32) throws -> UInt32 {
         if isPlainRAM(address, size: 4) {
             return ram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: Int(address), as: UInt32.self) }.bigEndian
         }

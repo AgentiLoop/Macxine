@@ -218,7 +218,7 @@ private func sccROM() -> [UInt8] {
     #expect(bus.scc.selectedRegister == 12)
     #expect(try bus.readWord(at: 0xFF9FFFF8) == 0x5A00)
     #expect(bus.scc.selectedRegister == 0)
-    #expect(try bus.readLong(at: 0x900000) == 0x44004400)
+    #expect(try bus.longRead(at: 0x900000) == 0x44004400)
     try bus.writeLong(0xFF0CFFAB, at: 0xB00000) // select on B, write on A
     #expect(bus.scc.configuration(12, channel: .a) == 0xAB)
     try bus.writeByte(13, at: 0xB00001)

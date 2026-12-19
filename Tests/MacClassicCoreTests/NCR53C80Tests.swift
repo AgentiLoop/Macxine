@@ -208,7 +208,7 @@ private func scsiROM() -> [UInt8] {
     #expect(machine.cpu.programCounter == 0x400200)
     #expect(machine.cpu.statusRegister & 0x0700 == 0x0200)
     #expect(try machine.bus.readWord(at: 0x1FFA) == 0x2000)
-    #expect(try machine.bus.readLong(at: 0x1FFC) == 0x400104)
+    #expect(try machine.bus.longRead(at: 0x1FFC) == 0x400104)
     try machine.step()
     #expect(machine.cpu[data: 7] == 2)
     try machine.reset()

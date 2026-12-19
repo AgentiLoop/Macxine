@@ -56,7 +56,7 @@ private func setGuestDepth(_ depth: Int, on machine: inout Quadra700) throws {
     try withUnsafeMutablePointer(to: &machine.bus) { base in
         var memory = MC68040TranslatingBus(base: base, cpu: before, supervisor: true)
         try memory.writeWord(0xFFFF, at: stack - 2)
-        try memory.writeLong(try memory.readLong(at: 0x08A4), at: stack - 6)
+        try memory.writeLong(try memory.longRead(at: 0x08A4), at: stack - 6)
         try memory.writeWord(UInt16(depth), at: stack - 8)
         try memory.writeWord(1, at: stack - 10)
         try memory.writeWord(1, at: stack - 12)

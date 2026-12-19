@@ -67,7 +67,7 @@ private func rasterROM(stopped: Bool = false) -> [UInt8] {
     #expect(!machine.cpu.isStopped)
     #expect(machine.cpu.programCounter == 0x400200)
     #expect(try machine.bus.readWord(at: 0x1FFA) == 0x2000)
-    #expect(try machine.bus.readLong(at: 0x1FFC) == 0x400104)
+    #expect(try machine.bus.longRead(at: 0x1FFC) == 0x400104)
     _ = machine.bus.via.read(.ora)
     try machine.step()
     #expect(machine.cpu[data: 7] == 1)

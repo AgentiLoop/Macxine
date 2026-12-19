@@ -183,7 +183,7 @@ private struct EgretHost {
     rom[0x100] = 0x5A
     var bus = try ClassicIIBus(rom: rom)
     func byte(_ address: UInt32) throws -> UInt8 { try bus.readByte(at: address) }
-    func long(_ address: UInt32) throws -> UInt32 { try bus.readLong(at: address) }
+    func long(_ address: UInt32) throws -> UInt32 { try bus.longRead(at: address) }
     // From reset the ROM answers at 0 and RAM takes no writes.
     try bus.writeByte(0x11, at: 0x100)
     var read = try byte(0x100)

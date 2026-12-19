@@ -135,19 +135,19 @@ private func classicROM(sonySize size: Int) -> [UInt8] {
     // A bus built on such a ROM has floppy drives and a CD-ROM drive; one on a ROM without has only the latter.
     var bus = try MacintoshBus(rom: original)
     #expect(bus.hasFloppyDrive && bus.floppies.count == 2 && bus.scsi.cdrom != nil)
-    #expect(try bus.readLong(at: 0x40_2000) == FloppyDriver.code[0..<4].reduce(0) { $0 << 8 | UInt32($1) })
+    #expect(try bus.longRead(at: 0x40_2000) == FloppyDriver.code[0..<4].reduce(0) { $0 << 8 | UInt32($1) })
     #expect(try !MacintoshBus(rom: [UInt8](repeating: 0, count: MacintoshBus.romSize)).hasFloppyDrive)
 
     // The ports: drive 1 at $F38000, drive 2 at $F38020, also through the Quadra's 32-bit address.
     let image = try temporaryFile((0..<4).flatMap { [UInt8](repeating: UInt8($0 + 1), count: 512) })
     defer { try? FileManager.default.removeItem(at: image) }
-    #expect(try bus.readLong(at: 0xF3_8014) == 0x4D43_4644 && bus.readLong(at: 0xF3_8034) == 0x4D43_4644)
-    #expect(try bus.readLong(at: 0xF3_8020) == 0 && bus.readLong(at: 0xF3_8040) == 0)
+    #expect(try bus.longRead(at: 0xF3_8014) == 0x4D43_4644 && bus.longRead(at: 0xF3_8034) == 0x4D43_4644)
+    #expect(try bus.longRead(at: 0xF3_8020) == 0 && bus.longRead(at: 0xF3_8040) == 0)
     bus.floppies[1].insert(try FloppyDisk(url: image))
-    #expect(try bus.readLong(at: 0x50F3_8020) == 5 && bus.readLong(at: 0xF3_8024) == 4 && bus.readLong(at: 0xF3_8000) == 0)
+    #expect(try bus.longRead(at: 0x50F3_8020) == 5 && bus.longRead(at: 0xF3_8024) == 4 && bus.longRead(at: 0xF3_8000) == 0)
     try bus.writeLong(2, at: 0xF3_8028)
     try bus.writeLong(FloppyPort.Command.read.rawValue, at: 0xF3_802C)
-    #expect(try bus.readLong(at: 0xF3_8030) == 0x0303_0303)
+    #expect(try bus.longRead(at: 0xF3_8030) == 0x0303_0303)
     try bus.writeLong(FloppyPort.Command.accept.rawValue, at: 0xF3_802C)
     #expect(bus.floppies[1].heldByGuest)
     bus.resetDevices()
@@ -209,7 +209,7 @@ private func classicROM(sonySize size: Int) -> [UInt8] {
     #expect(new.cdromDrive?.sectorCount == 2)
     #expect(new.floppyDrives[1].disk != nil && new.floppyDrives[1].disk == old.floppyDrives[1].disk)
     #expect(!new.floppyDrives[1].heldByGuest && new.floppyDrives[0].disk == nil)
-    #expect(try new.bus.readLong(at: 0xF3_8020) == 5) // present, arrived and not yet accepted
+    #expect(try new.bus.longRead(at: 0xF3_8020) == 5) // present, arrived and not yet accepted
 
     // A ROM without the floppy driver: the hard disks and the disc move, the floppy disk is taken out.
     var bare = try MacintoshClassic(rom: without)

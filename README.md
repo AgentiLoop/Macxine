@@ -29,7 +29,7 @@ Formerly **MacClassic**, with an executable named **Classic**. The app and execu
 - **Guest System Info:** CPU, FPU, MMU, RAM, OS version, configured CPU clock and a host-timed loop benchmark. The configured clock is not a measured performance score.
 - **Headless tools:** instruction budgets, register diagnostics, framebuffer snapshots and opt-in ROM/guest integration tests.
 
-The 68000, 68030 and 68040 cores come from [M68K](https://github.com/AgentiLoop/M68K), version 1.2.0 or later. Macintosh memory maps, peripherals, media and the host UI live here. See [COMMAND_LINE.md](COMMAND_LINE.md) for machine-specific limitations and [EXPERIMENTAL_VIDEO.md](EXPERIMENTAL_VIDEO.md) for non-stock display modes.
+The 68000, 68030 and 68040 cores come from [M68K](https://github.com/AgentiLoop/M68K), version 1.4.5 or later. Macintosh memory maps, peripherals, media and the host UI live here. See [COMMAND_LINE.md](COMMAND_LINE.md) for machine-specific limitations and [EXPERIMENTAL_VIDEO.md](EXPERIMENTAL_VIDEO.md) for non-stock display modes.
 
 ## Build and run
 

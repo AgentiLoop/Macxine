@@ -42,27 +42,27 @@ private func rom(program: [UInt16] = [0x7007, 0x4E72, 0x2700]) -> [UInt8] {
 @Test func lowWriteRevealsRAMAndResetPreservesIt() throws {
     var bus = try MacintoshBus(rom: rom())
     #expect(bus.overlayEnabled)
-    #expect(try bus.readLong(at: 0) == 0x2000)
+    #expect(try bus.longRead(at: 0) == 0x2000)
     try bus.writeLong(0x12345678, at: 0)
     #expect(!bus.overlayEnabled)
-    #expect(try bus.readLong(at: 0) == 0x12345678)
+    #expect(try bus.longRead(at: 0) == 0x12345678)
     #expect(try bus.readByte(at: 0) == 0x12)
     #expect(try bus.readByte(at: 3) == 0x78)
-    #expect(try bus.readLong(at: 0x400000) == 0x2000)
+    #expect(try bus.longRead(at: 0x400000) == 0x2000)
     bus.resetDevices()
     #expect(bus.overlayEnabled)
-    #expect(try bus.readLong(at: 0) == 0x2000)
+    #expect(try bus.longRead(at: 0) == 0x2000)
     try bus.writeByte(1, at: 8)
-    #expect(try bus.readLong(at: 0) == 0x12345678)
+    #expect(try bus.longRead(at: 0) == 0x12345678)
 }
 
 @Test func addressesAre24BitAndROMIsMirroredReadOnly() throws {
     var bus = try MacintoshBus(rom: rom())
-    #expect(try bus.readLong(at: 0xFF400004) == 0x400100)
-    #expect(try bus.readLong(at: 0x480004) == 0x400100)
-    #expect(try bus.readLong(at: 0x380004) == 0x400100)
+    #expect(try bus.longRead(at: 0xFF400004) == 0x400100)
+    #expect(try bus.longRead(at: 0x480004) == 0x400100)
+    #expect(try bus.longRead(at: 0x380004) == 0x400100)
     try bus.writeLong(0, at: 0x400004)
-    #expect(try bus.readLong(at: 0x400004) == 0x400100)
+    #expect(try bus.longRead(at: 0x400004) == 0x400100)
     #expect(bus.overlayEnabled)
     try bus.writeWord(0xABCD, at: 0xFF000100)
     #expect(try bus.readWord(at: 0x100) == 0xABCD)
@@ -91,13 +91,13 @@ private func rom(program: [UInt16] = [0x7007, 0x4E72, 0x2700]) -> [UInt8] {
     #expect(try bus.readByte(at: 0xF00000) == 0)
     #expect(try bus.readByte(at: 0xFFFFEF) == 0)
     #expect(try bus.readWord(at: 0xFFF80000) == 0)
-    #expect(try bus.readLong(at: 0xF80000) == 0)
-    #expect(try bus.readLong(at: 0xFFFFEC) == 0)
+    #expect(try bus.longRead(at: 0xF80000) == 0)
+    #expect(try bus.longRead(at: 0xFFFFEC) == 0)
     try bus.writeLong(0xFFFF_FFFF, at: 0xF80000)
     try bus.writeWord(0xFFFF, at: 0xFFFFEE)
-    #expect(try bus.readLong(at: 0xF80000) == 0)
+    #expect(try bus.longRead(at: 0xF80000) == 0)
     #expect(bus.overlayEnabled) // no side effect on low memory
-    #expect(try bus.readLong(at: 0) == 0x2000)
+    #expect(try bus.longRead(at: 0) == 0x2000)
 }
 
 @Test func ROMSignatureProbeOfAbsentHighMemoryTakesTheNormalBranch() throws {
@@ -119,7 +119,7 @@ private func rom(program: [UInt16] = [0x7007, 0x4E72, 0x2700]) -> [UInt8] {
     ]))
     try machine.step()
     #expect(!machine.bus.overlayEnabled)
-    #expect(try machine.bus.readLong(at: 0x1000) == 0x12345678)
+    #expect(try machine.bus.longRead(at: 0x1000) == 0x12345678)
     try machine.step()
     #expect(machine.cpu.isStopped)
 }

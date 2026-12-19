@@ -143,7 +143,7 @@ private func clockBit(_ via: inout VIA6522, high: Bool) {
     #expect(!machine.cpu.isStopped)
     #expect(machine.cpu.programCounter == 0x400200)
     #expect(try machine.bus.readWord(at: 0x1FFA) == 0x2000)
-    #expect(try machine.bus.readLong(at: 0x1FFC) == 0x400104)
+    #expect(try machine.bus.longRead(at: 0x1FFC) == 0x400104)
     #expect(try machine.bus.readWord(at: 0xEFF5FE) == 0xFFFF)
     #expect(!machine.bus.via.interruptRequested)
     try machine.step()
