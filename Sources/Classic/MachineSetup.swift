@@ -110,6 +110,8 @@ struct MachineSetup {
     var maximumColors = Quadra700.MaximumColors.millions
     /// The model's `cpuUpgrade` is fitted.
     var cpuUpgrade = false
+    /// Run the Quadra's 68040 with compiled blocks (`--jit`).
+    var jit = false
 
     enum SetupError: LocalizedError {
         case notAROM(URL, size: Int, MachineModel)
@@ -174,7 +176,7 @@ struct MachineSetup {
     func quadra() throws -> Quadra700 {
         do {
             return try Quadra700(rom: romBytes(), monitor: resolution == "1024x768" ? .rgb1024x768 : .hiRes640x480,
-                                 maximumColors: maximumColors, processor: cpuUpgrade ? .quadDoubler : .mc68040)
+                                 maximumColors: maximumColors, processor: cpuUpgrade ? .quadDoubler : .mc68040, jit: jit)
         } catch Quadra700BusError.unsupportedVideoROM {
             throw SetupError.screenNeedsOtherROM(rom, resolution ?? model.resolutions[0], model)
         }

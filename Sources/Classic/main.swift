@@ -29,11 +29,12 @@ var diskPath: String?
 var writableDisk = false
 var noDisk = false
 var machineName: String?
-let usage = "Usage: Macxine [ROM path] [instruction limit: default unlimited with --display, otherwise 100000; 0 = unlimited] [--machine classic|classic2|quadra700] [--disk image (read-only) | --writable-disk working-copy.img | --no-disk (with --display: do not attach the startup disk last used)] [--display] [--resolution 512x342|640x480|800x600|1024x768] [--thousands | --millions (Quadra 1024x768 maximum colors; default millions)] [--floppy image] [--floppy2 image] [--cd image] [--second-disk image] [--turbo (with --display: start unthrottled; Control-Command-T toggles)] [--cpu-upgrade (Quadra 700: Sonnet QuadDoubler, a 50 MHz 68040)] [--snapshot path.png]\nWithout a ROM path the ROM last used in a window is used; with --display and none remembered, a file panel asks. Without --machine a ROM path decides by the file's size (512 KiB Classic, or Classic II by its checksum 3193670E; 1 MiB Quadra 700). With no arguments at all a window opens with the machine used last."
+let usage = "Usage: Macxine [ROM path] [instruction limit: default unlimited with --display, otherwise 100000; 0 = unlimited] [--machine classic|classic2|quadra700] [--disk image (read-only) | --writable-disk working-copy.img | --no-disk (with --display: do not attach the startup disk last used)] [--display] [--resolution 512x342|640x480|800x600|1024x768] [--thousands | --millions (Quadra 1024x768 maximum colors; default millions)] [--floppy image] [--floppy2 image] [--cd image] [--second-disk image] [--turbo (with --display: start unthrottled; Control-Command-T toggles)] [--cpu-upgrade (Quadra 700: Sonnet QuadDoubler, a 50 MHz 68040)] [--jit (Quadra 700: run the 68040 with compiled blocks, Apple silicon only)] [--snapshot path.png]\nWithout a ROM path the ROM last used in a window is used; with --display and none remembered, a file panel asks. Without --machine a ROM path decides by the file's size (512 KiB Classic, or Classic II by its checksum 3193670E; 1 MiB Quadra 700). With no arguments at all a window opens with the machine used last."
 var resolution: String?
 var maximumColors: Quadra700.MaximumColors?
 var turbo = false
 var cpuUpgrade = false
+var jit = false
 var floppyPaths = [String?](repeating: nil, count: FloppyPort.driveCount)
 var cdPath: String?
 var secondDiskPath: String?
@@ -53,6 +54,7 @@ while index < arguments.count {
     case "--display": display = true
     case "--turbo": turbo = true
     case "--cpu-upgrade": cpuUpgrade = true
+    case "--jit": jit = true
     case "--thousands", "--millions":
         guard maximumColors == nil else {
             print("Choose only one of --thousands or --millions.")
@@ -169,7 +171,7 @@ let setup: MachineSetup = MainActor.assumeIsolated {
         }
     }
     return MachineSetup(model: model, rom: rom, resolution: resolution, maximumColors: maximumColors ?? .millions,
-                        cpuUpgrade: cpuUpgrade)
+                        cpuUpgrade: cpuUpgrade, jit: jit)
 }
 
 guard let limit = Int(limitText ?? (display ? "0" : "100000")),
@@ -185,6 +187,11 @@ if maximumColors != nil && (setup.model != .quadra700 || resolution != "1024x768
 
 if cpuUpgrade && setup.model.cpuUpgrade == nil {
     print("--cpu-upgrade requires --machine quadra700: there is no processor upgrade for the \(setup.model.name).")
+    exit(2)
+}
+
+if jit && setup.model != .quadra700 {
+    print("--jit requires --machine quadra700.")
     exit(2)
 }
 

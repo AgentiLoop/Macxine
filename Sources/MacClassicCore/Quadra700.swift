@@ -31,12 +31,21 @@ public struct Quadra700 {
         public var speedMultiplier: Int { self == .quadDoubler ? 2 : 1 }
     }
     public let processor: Processor
+    /// Compiled blocks for `MC68040.run`, or nil to interpret every instruction. Present
+    /// only when asked for and the host can compile (`MC68040BlockCache.init` fails off arm64).
+    private let blocks: MC68040BlockCache?
+    public var usesJIT: Bool { blocks != nil }
+    /// Blocks compiled, runs of them and instructions they completed, when `usesJIT`.
+    public var jitStatistics: (compiled: Int, runs: Int, instructions: Int)? {
+        blocks.map { ($0.compiled, $0.runs, $0.instructions) }
+    }
     /// `instructionsPerVIATick` and `instructionsPerFrame` for the processor fitted.
     private let tickInstructions: UInt64
     private let frameInstructions: UInt64
 
     public init(rom: [UInt8], monitor: DAFB.Monitor = .hiRes640x480,
-                maximumColors: MaximumColors = .millions, processor: Processor = .mc68040) throws {
+                maximumColors: MaximumColors = .millions, processor: Processor = .mc68040,
+                jit: Bool = false) throws {
         var prepared = try Self.prepareROM(rom, monitor: monitor, maximumColors: maximumColors)
         // Floppy images go through a replacement .Sony driver and `FloppyPort`; a ROM
         // without a .Sony resource is left alone and has no floppy drive.
@@ -45,6 +54,7 @@ public struct Quadra700 {
         bus.hasFloppyDrive = floppy
         bus.video.monitor = monitor
         self.processor = processor
+        blocks = jit ? MC68040BlockCache() : nil
         tickInstructions = UInt64(Self.instructionsPerVIATick * processor.speedMultiplier)
         frameInstructions = Self.instructionsPerFrame * UInt64(processor.speedMultiplier)
         // A crash of the guest is the guest's to report: an unassigned opcode and an
@@ -146,7 +156,8 @@ public struct Quadra700 {
             var done = 0
             bus.needsAttention = false
             defer { executedInstructions &+= UInt64(done) }
-            try cpu.run(memory: &bus, instructions: Int(min(UInt64(remaining), untilTick, untilFrame)), executed: &done)
+            try cpu.run(memory: &bus, instructions: Int(min(UInt64(remaining), untilTick, untilFrame)), executed: &done,
+                        routines: NoHostRoutines(), blocks: blocks)
             remaining -= done
             let now = executedInstructions &+ UInt64(done)
             if now % perTick == 0 { bus.tickVIAs() }

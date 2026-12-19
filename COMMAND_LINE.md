@@ -92,6 +92,7 @@ incompatible ROM or alteration outside that region. The ROM file is never writte
 | `--floppy <image>`, `--floppy2 <image>` | ✓ | ✓ | Start with a floppy disk image in floppy drive 1 or 2. A startup disk is started from. Any other disk mounts once Mac OS is running, as if it had been inserted then. |
 | `--turbo` | with `--display` | with `--display` | Start unthrottled: as many instructions a second as the host manages, instead of the emulated rate (19.6 million on the Quadra, the 7.8336 MHz clock on the Classic). Guest clocks and timers run fast and sound is muted while it is on. **Machine > Turbo** (Control-Command-T) switches it at any time. |
 | `--cpu-upgrade` | — | ✓ | Fit a Sonnet QuadDoubler, a 50 MHz 68040, in place of the 25 MHz one: 39.2 million instructions per emulated second instead of 19.6. See "Quadra 700 mode". Also **Machine > Sonnet QuadDoubler (50 MHz 68040)**. |
+| `--jit` | — | ✓ (with `--display`) | Run the 68040 with M68K's block compiler: runs of register-only instructions become AArch64 code. Apple silicon only; elsewhere it changes nothing. The headless step loop does not use it. Not remembered between launches. |
 | `--snapshot <file.png>` | ✓ | ✓ | Save the screen as a PNG when the run ends (instruction limit, halt or STOP). Closing the window does not save one. |
 
 Unknown options, missing values and invalid combinations print an error and exit
