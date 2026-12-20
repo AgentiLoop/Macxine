@@ -20,6 +20,10 @@ final class PixelView: MetalScreenView {
     }
     /// The host's pointer is hidden (one `NSCursor.hide` outstanding) while over the screen.
     private var hostPointerHidden = false
+    /// The pointer is the guest's: captured, or on the Quadra hidden over the screen.
+    var guestHasPointer: Bool { captured || hostPointerHidden || guestHasPointerForTesting }
+    /// Tests have no real pointer to put over the screen.
+    var guestHasPointerForTesting = false
     private var resignKey: Any?
     var onRelease: (() -> Void)?
     private var tracking: NSTrackingArea?
@@ -93,10 +97,10 @@ final class PixelView: MetalScreenView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Command-Q remains the host's Quit shortcut, and Control-Command combinations are
-        // the host's menu shortcuts; every other Command key goes to the guest.
-        guard event.modifierFlags.contains(.command), event.keyCode != 12,
-              !event.modifierFlags.contains(.control) else { return false }
+        // While the pointer is the guest's (captured, or on the Quadra hidden over the screen)
+        // every Command key goes to the guest, Command-Q included; otherwise they are the
+        // host's menu shortcuts.
+        guard event.modifierFlags.contains(.command), guestHasPointer else { return false }
         keyDown(with: event)
         return true
     }

@@ -21,6 +21,7 @@ import MacClassicCore
     let view = PixelView()
     window.contentView = view
     window.makeFirstResponder(view)
+    view.guestHasPointerForTesting = true
     var keys: [String] = []
     view.onKey = { code, down in keys.append("\(code) \(down ? "down" : "up")") }
     func event(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, code: UInt16) throws -> NSEvent {
@@ -36,6 +37,19 @@ import MacClassicCore
         app.sendEvent(try event(.keyUp, .command, code: 31))
     }
     #expect(keys == ["31 down", "31 up", "31 down", "31 up"])
+
+    // With the pointer the host's, Command keys are the application's menu shortcuts.
+    view.guestHasPointerForTesting = false
+    #expect(!view.performKeyEquivalent(with: try event(.keyDown, .command, code: 31)))
+    #expect(!view.performKeyEquivalent(with: try event(.keyDown, .command, code: 12)))
+    view.guestHasPointerForTesting = true
+    // With it the guest's, every one goes to the guest, Command-Q too.
+    keys = []
+    #expect(view.performKeyEquivalent(with: try event(.keyDown, .command, code: 12)))
+    #expect(view.performKeyEquivalent(with: try event(.keyDown, [.command, .control], code: 31)))
+    #expect(keys == ["12 down", "31 down"])
+    app.sendEvent(try event(.keyUp, .command, code: 12))
+    app.sendEvent(try event(.keyUp, .command, code: 31))
 
     // A release without Command is the application's to dispatch: not sent twice.
     keys = []
@@ -94,6 +108,7 @@ func quadraFinderCommandShortcutsCanBeRepeated(turbo: Bool) throws {
     let view = PixelView()
     window.contentView = view
     window.makeFirstResponder(view)
+    view.guestHasPointerForTesting = true
     var pending: [(UInt8, Bool)] = []
     var engine: MachineEmulator<Quadra700>?
     view.onKey = { code, down in
