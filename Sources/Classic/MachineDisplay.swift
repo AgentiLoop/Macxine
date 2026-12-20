@@ -15,13 +15,16 @@ final class PixelView: MetalScreenView {
     /// hidden there, instead of the mouse being captured.
     var absolutePointer = false {
         didSet {
-            if absolutePointer { releaseInput() }
-            window?.invalidateCursorRects(for: self)
+            if absolutePointer { releaseInput() } else { hideHostPointer(false) }
         }
     }
-    private static let hiddenCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
+    /// The host's pointer is hidden (one `NSCursor.hide` outstanding) while over the screen.
+    private var hostPointerHidden = false
+    private var resignKey: Any?
     var onRelease: (() -> Void)?
     private var tracking: NSTrackingArea?
+    /// Hears the pointer leave even when the window is not key, so it is never left hidden.
+    private var exitTracking: NSTrackingArea?
     private var captured = false
     private var buttonDown = false
     private var remainder = NSPoint.zero
@@ -36,6 +39,11 @@ final class PixelView: MetalScreenView {
             .inVisibleRect, .enabledDuringMouseDrag], owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
+        if let exitTracking { removeTrackingArea(exitTracking) }
+        let exits = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                   owner: self, userInfo: nil)
+        addTrackingArea(exits)
+        exitTracking = exits
     }
 
     private func guestKey(_ code: UInt16) -> UInt8? {
@@ -68,6 +76,12 @@ final class PixelView: MetalScreenView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let resignKey { NotificationCenter.default.removeObserver(resignKey) }
+        resignKey = window.map { window in
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.hideHostPointer(false) }
+            }
+        }
         if let commandKeyUps { NSEvent.removeMonitor(commandKeyUps) }
         commandKeyUps = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
             if let self, event.modifierFlags.contains(.command), let window = self.window,
@@ -105,20 +119,24 @@ final class PixelView: MetalScreenView {
                       width: size.width, height: size.height)
     }
 
-    override func resetCursorRects() {
-        if absolutePointer { addCursorRect(screenRect, cursor: Self.hiddenCursor) }
+    private func hideHostPointer(_ hide: Bool) {
+        let hide = hide && window?.isKeyWindow == true && NSApp.isActive
+        guard hide != hostPointerHidden else { return }
+        hostPointerHidden = hide
+        if hide { NSCursor.hide() } else { NSCursor.unhide() }
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        window?.invalidateCursorRects(for: self)
+    override func mouseExited(with event: NSEvent) {
+        if absolutePointer && !buttonDown { hideHostPointer(false) }
     }
 
-    /// Sends the guest pixel under the host's pointer, kept on the screen.
+    /// Sends the guest pixel under the host's pointer, kept on the screen, and hides the
+    /// host's pointer while it is over the screen (or a button is held there).
     private func placePointer(_ event: NSEvent) {
         let screen = screenRect
         guard screen.width > 0, screen.height > 0 else { return }
         let p = convert(event.locationInWindow, from: nil)
+        hideHostPointer(screen.contains(p) || buttonDown)
         let x = Int((p.x - screen.minX) / screen.width * guestSize.width)
         let y = Int((isFlipped ? p.y - screen.minY : screen.maxY - p.y) / screen.height * guestSize.height)
         onPoint?(max(0, min(Int(guestSize.width) - 1, x)), max(0, min(Int(guestSize.height) - 1, y)), buttonDown)
