@@ -154,8 +154,14 @@ let setup: MachineSetup = MainActor.assumeIsolated {
     }
     if display {
         let defaults = UserDefaults.standard
+        let sizeGiven = resolution != nil
         if resolution == nil, let saved = defaults.string(forKey: "Resolution.\(model.rawValue)"), model.accepts(saved) {
             resolution = saved
+        }
+        // With no --resolution, the user picks the screen size before the machine starts.
+        if !sizeGiven && model.resolutions.count > 1 {
+            guard let chosen = chooseScreenSize(for: model, current: resolution ?? model.resolutions[0]) else { exit(0) }
+            resolution = chosen
         }
         if !arguments.contains("--turbo") { turbo = defaults.bool(forKey: "Turbo.\(model.rawValue)") }
         if !cpuUpgrade { cpuUpgrade = model.cpuUpgrade != nil && defaults.bool(forKey: "CPUUpgrade.\(model.rawValue)") }

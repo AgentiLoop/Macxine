@@ -217,3 +217,32 @@ struct MachineSetup {
     panel.canChooseDirectories = false
     return panel.runModal() == .OK ? panel.url : nil
 }
+
+/// Asks which screen size to start `model` at, before it is switched on: every size it
+/// has, the BeigeBox XHD's marked, `current` chosen. Nil if the user quits instead.
+@MainActor func chooseScreenSize(for model: MachineModel, current: String) -> String? {
+    let app = NSApplication.shared
+    if app.activationPolicy() != .regular {
+        app.setActivationPolicy(.regular)
+        app.activate(ignoringOtherApps: true)
+    }
+    let sizes = model.resolutions.sorted {
+        let a = $0.split(separator: "x").compactMap { Int($0) }, b = $1.split(separator: "x").compactMap { Int($0) }
+        return a[0] * a[1] < b[0] * b[1]
+    }
+    let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26), pullsDown: false)
+    for size in sizes {
+        let xhd = model == .quadra700 && DAFB.Monitor(resolution: size)?.isExtension == true
+        popup.addItem(withTitle: xhd ? "\(size) (BeigeBox XHD)" : size)
+        popup.lastItem?.representedObject = size
+    }
+    popup.selectItem(at: sizes.firstIndex(of: current) ?? 0)
+    let alert = NSAlert()
+    alert.messageText = "Start the \(model.name) at which screen size?"
+    alert.informativeText = "View > Screen Size changes it later, with a restart."
+    alert.accessoryView = popup
+    alert.addButton(withTitle: "Start Up")
+    alert.addButton(withTitle: "Quit")
+    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    return popup.selectedItem?.representedObject as? String
+}
