@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "MacClassicCore", targets: ["MacClassicCore"]),
         .executable(name: "Macxine", targets: ["Classic"])
     ],
-    dependencies: [.package(path: "../M68K")],
+    dependencies: [.package(url: "https://github.com/AgentiLoop/M68K.git", from: "1.4.6")],
     targets: [
         .target(name: "MacClassicCore", dependencies: [.product(name: "M68K", package: "M68K")]),
         .executableTarget(name: "Classic", dependencies: ["MacClassicCore"]),
