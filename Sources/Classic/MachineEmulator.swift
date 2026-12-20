@@ -45,7 +45,10 @@ extension Quadra700: EmulatedMachine {
     mutating func drainAudio() -> [Float] { bus.easc.drainSpeakerAudio() }
     func framebuffer() -> PackedFramebuffer { PackedFramebuffer(bus.video) }
     mutating func key(_ code: UInt8, down: Bool) { bus.adb.key(code, down: down) }
-    mutating func mouse(dx: Int, dy: Int, down: Bool) { bus.adb.mouse(dx: dx, dy: dy, down: down) }
+    mutating func mouse(dx: Int, dy: Int, down: Bool) {
+        movePointer(dx: dx, dy: dy)
+        bus.adb.mouse(dx: 0, dy: 0, down: down)
+    }
     mutating func releaseInput() { bus.adb.releaseInput() }
     var registerLines: [String] {
         ["PC=\(hex(cpu.programCounter)) SR=\(hex(UInt32(cpu.statusRegister))) instructions=\(executedInstructions)",

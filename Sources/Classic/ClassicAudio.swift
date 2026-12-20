@@ -93,7 +93,13 @@ final class ClassicAudio {
             guard (try? restart()) != nil else { return }
             report("Sound restarted.")
         }
-        guard queued < (stretch == nil ? 8 : 32) else { return }
+        // `queued` counts buffers until they have played, so at the start it also holds the
+        // output device's latency. A full queue sheds silence to keep latency down, never
+        // sound: dropping a chunk of the startup chime is heard as a click.
+        let limit = stretch == nil ? 8 : 32
+        if queued >= limit && (queued >= limit * 3 || !samples.contains { abs($0) > 0.0005 }) {
+            return
+        }
         let channels = Int(format.channelCount)
         let frames = samples.count / channels
         guard frames > 0 else { return }

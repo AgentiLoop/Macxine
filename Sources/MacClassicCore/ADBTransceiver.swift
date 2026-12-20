@@ -14,6 +14,8 @@ public struct ADBTransceiver: Equatable, Sendable {
     public private(set) var keyboardAddress: UInt8 = 2
     public private(set) var mouseAddress: UInt8 = 3
     public var isTransferring: Bool { bitsRemaining != 0 }
+    /// Keyboard or mouse input the Macintosh has not yet been given.
+    public var hasPendingInput: Bool { !keys.isEmpty || !mouseEvents.isEmpty || isTransferring }
     private var listening = false
     private var bitsRemaining = 0
     private var clocksUntilBit = 0

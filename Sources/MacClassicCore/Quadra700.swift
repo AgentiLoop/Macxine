@@ -35,6 +35,16 @@ public struct Quadra700 {
     /// only when asked for and the host can compile (`MC68040BlockCache.init` fails off arm64).
     private let blocks: MC68040BlockCache?
     public var usesJIT: Bool { blocks != nil }
+    /// Idle skipping: a guest that asks for events over and over with none to give is
+    /// waiting, and the real Macintosh did nothing more useful than this. While `run` sees
+    /// that, it moves guest time on to the end of the frame without running the processor,
+    /// with the devices ticking and interrupts still taken, and the window sleeps instead.
+    private let idleSkip: Bool
+    private let eventPolls = EventPollWatch()
+    private var tightPolls = 0
+    private var lastPoll: UInt64 = 0
+    /// Instructions of guest time passed without running the processor.
+    public private(set) var skippedInstructions: UInt64 = 0
     /// Blocks compiled, runs of them and instructions they completed, when `usesJIT`.
     public var jitStatistics: (compiled: Int, runs: Int, instructions: Int)? {
         blocks.map { ($0.compiled, $0.runs, $0.instructions) }
@@ -45,7 +55,7 @@ public struct Quadra700 {
 
     public init(rom: [UInt8], monitor: DAFB.Monitor = .hiRes640x480,
                 maximumColors: MaximumColors = .millions, processor: Processor = .mc68040,
-                jit: Bool = false) throws {
+                jit: Bool = false, idleSkip: Bool = false) throws {
         var prepared = try Self.prepareROM(rom, monitor: monitor, maximumColors: maximumColors)
         // Floppy images go through a replacement .Sony driver and `FloppyPort`; a ROM
         // without a .Sony resource is left alone and has no floppy drive.
@@ -55,6 +65,7 @@ public struct Quadra700 {
         bus.video.monitor = monitor
         self.processor = processor
         blocks = jit ? MC68040BlockCache() : nil
+        self.idleSkip = idleSkip
         tickInstructions = UInt64(Self.instructionsPerVIATick * processor.speedMultiplier)
         frameInstructions = Self.instructionsPerFrame * UInt64(processor.speedMultiplier)
         // A crash of the guest is the guest's to report: an unassigned opcode and an
@@ -150,14 +161,22 @@ public struct Quadra700 {
     public mutating func run(instructions: Int) throws {
         var remaining = instructions
         let perTick = tickInstructions
+        let routines = EventPollRoutines(watch: eventPolls, enabled: idleSkip)
         while remaining > 0 {
+            if eventPolls.polled {
+                eventPolls.polled = false
+                let before = executedInstructions
+                try skipIdleTime()
+                remaining -= Int(min(UInt64(remaining), executedInstructions &- before))
+                if remaining == 0 { break }
+            }
             let untilTick = perTick - executedInstructions % perTick
             let untilFrame = frameInstructions - executedInstructions % frameInstructions
             var done = 0
             bus.needsAttention = false
             defer { executedInstructions &+= UInt64(done) }
             try cpu.run(memory: &bus, instructions: Int(min(UInt64(remaining), untilTick, untilFrame)), executed: &done,
-                        routines: NoHostRoutines(), blocks: blocks)
+                        routines: routines, blocks: blocks)
             remaining -= done
             let now = executedInstructions &+ UInt64(done)
             if now % perTick == 0 { bus.tickVIAs() }
@@ -165,6 +184,75 @@ public struct Quadra700 {
             let level = bus.interruptLevel
             if level != 0 { try cpu.interrupt(level: level, memory: &bus) }
         }
+    }
+
+    /// Moves the pointer `dx`, `dy` guest pixels from where the guest has it. The Mac OS
+    /// cursor driver multiplies every ADB mouse packet by a factor of up to four, which is
+    /// applied on top of the acceleration the host has already given the movement, and
+    /// packets close together change each other's factor, so counts sent over ADB cannot
+    /// be made to land where the host's pointer went. The position is written where the
+    /// driver would have left it instead (the raw mouse and its temporary copy, as Mac OS
+    /// emulators do for an absolute pointer) and the cursor task, which runs on every
+    /// vertical blank, takes it from there. Buttons still go over ADB.
+    public mutating func movePointer(dx: Int, dy: Int) {
+        guard dx != 0 || dy != 0 else { return }
+        func word(_ address: UInt32) -> Int? { (try? bus.readWord(at: address)).map { Int(Int16(bitPattern: $0)) } }
+        func put(_ value: Int, _ address: UInt32) {
+            try? bus.writeWord(UInt16(truncatingIfNeeded: value), at: address)
+        }
+        guard var v = word(0x82C), var h = word(0x82E) else { return }
+        v += dy
+        h += dx
+        // CrsrPin: the rectangle the cursor is kept in, top, left, bottom, right. Empty
+        // before the system has set it up.
+        if let top = word(0x834), let left = word(0x836), let bottom = word(0x838), let right = word(0x83A),
+           bottom > top, right > left {
+            v = max(top, min(bottom - 1, v))
+            h = max(left, min(right - 1, h))
+        }
+        put(v, 0x828); put(h, 0x82A)
+        put(v, 0x82C); put(h, 0x82E)
+        // CrsrNew set equal to CrsrCouple tells the cursor task there is a new position.
+        if let coupled = try? bus.readByte(at: 0x8CF) { try? bus.writeByte(coupled, at: 0x8CE) }
+    }
+
+    /// Called when the guest has just asked for an event. After four such calls in a row
+    /// within 30,000 instructions of running each, with no keyboard or mouse input waiting,
+    /// guest time goes on to the end of the frame without the processor running.
+    private mutating func skipIdleTime() throws {
+        let running = executedInstructions &- skippedInstructions
+        tightPolls = running &- lastPoll < 30_000 * UInt64(processor.speedMultiplier) ? tightPolls + 1 : 0
+        lastPoll = running
+        guard tightPolls >= 4, !bus.adb.hasPendingInput else { return }
+        let end = executedInstructions &+ (frameInstructions - executedInstructions % frameInstructions)
+        while executedInstructions < end {
+            let step = min(tickInstructions - executedInstructions % tickInstructions, end - executedInstructions)
+            executedInstructions &+= step
+            skippedInstructions &+= step
+            if executedInstructions % tickInstructions == 0 { bus.tickVIAs() }
+            if executedInstructions % frameInstructions == 0 { bus.frameTick() }
+            let level = bus.interruptLevel
+            // A taken interrupt has a handler to run; the processor takes over again.
+            if level != 0, try cpu.interrupt(level: level, memory: &bus) { break }
+        }
+    }
+}
+
+/// Set when the guest is about to ask the Event Manager for an event.
+private final class EventPollWatch {
+    var polled = false
+}
+
+/// Sees GetNextEvent ($A970), EventAvail ($A971) and WaitNextEvent ($A860) go by without
+/// doing anything to them: the instruction then runs as usual.
+private struct EventPollRoutines: M68KHostRoutines {
+    let watch: EventPollWatch
+    let enabled: Bool
+    func claims(_ opcode: UInt16) -> Bool { enabled && (opcode == 0xA970 || opcode == 0xA971 || opcode == 0xA860) }
+    func run<Memory: M68KBus>(_ cpu: inout MC68040, opcode: UInt16, memory: inout Memory,
+                              limit: Int, executed: inout Int) throws -> Bool {
+        watch.polled = true
+        return false
     }
 }
 

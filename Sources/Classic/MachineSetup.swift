@@ -176,7 +176,7 @@ struct MachineSetup {
     func quadra() throws -> Quadra700 {
         do {
             return try Quadra700(rom: romBytes(), monitor: resolution == "1024x768" ? .rgb1024x768 : .hiRes640x480,
-                                 maximumColors: maximumColors, processor: cpuUpgrade ? .quadDoubler : .mc68040, jit: jit)
+                                 maximumColors: maximumColors, processor: cpuUpgrade ? .quadDoubler : .mc68040, jit: jit, idleSkip: true)
         } catch Quadra700BusError.unsupportedVideoROM {
             throw SetupError.screenNeedsOtherROM(rom, resolution ?? model.resolutions[0], model)
         }
