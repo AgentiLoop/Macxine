@@ -92,16 +92,20 @@ func quadra700MonitorSenseWiring(monitor: DAFB.Monitor, reads: [UInt32]) throws 
     #expect(DAFB.Monitor(resolution: "832x624") == .rgb832x624)
     #expect(DAFB.Monitor(resolution: "1152x870") == .rgb1152x870)
     #expect(DAFB.Monitor(resolution: "512x384") == .rgb512x384 && DAFB.Monitor(resolution: "640x870") == .portrait640x870)
-    // Anything else is the two-page monitor cut down, if its sResource can hold it.
+    // Anything else is the BeigeBox XHD, the two-page monitor resized, up to 1920x1200.
     #expect(DAFB.Monitor(resolution: "1024x768") == .rgb1024x768)
     #expect(DAFB.Monitor(resolution: "800x600") == .extended(width: 800, height: 600))
     #expect(DAFB.Monitor(resolution: "1152x864")?.isExtension == true)
-    for refused in ["1280x1024", "1160x768", "1024x770", "500x400", "512x342", "800x600x1", "x600", "abc", "", "1024"] {
+    #expect(DAFB.Monitor(resolution: "1920x1080")?.name == "BeigeBox XHD")
+    for refused in ["2048x1536", "1928x768", "1024x1208", "1024x770", "500x400", "512x342", "800x600x1", "x600", "abc", "", "1024"] {
         #expect(DAFB.Monitor(resolution: refused) == nil, "\(refused)")
     }
-    for size in ["512x384", "640x480", "832x624", "1024x768", "1152x864"] {
+    for size in ["512x384", "640x480", "832x624", "1024x768", "1152x864", "1600x1200", "1920x1080", "1920x1200"] {
         #expect(DAFB.Monitor(resolution: size)?.resolution == size)
     }
+    // Millions of colors fit in 8 MB of VRAM up to 1920x1080, not at 1920x1200.
+    #expect(DAFB.Monitor(resolution: "1920x1080")?.supportsMillions == true)
+    #expect(DAFB.Monitor(resolution: "1920x1200")?.supportsMillions == false)
 }
 
 @Test func quadra7001024IndexedFramebuffer() throws {
@@ -282,9 +286,10 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
     // Stock DAFB: 2 MB, so the third megabyte bus-errors.
     #expect(throws: Quadra700BusFault(faultAddress: 0xF920_0000, faultIsWrite: false)) { try bus.readByte(at: 0xF920_0000) }
     bus.video.monitor = .rgb1024x768
-    try bus.writeLong(0xCAFE_F00D, at: 0xF93F_FFFC)
-    #expect(try bus.longRead(at: 0xF93F_FFFC) == 0xCAFE_F00D)
-    #expect(bus.video.vramCapacity == 4 * 1024 * 1024)
+    // The BeigeBox XHD: 8 MB, the last longword just below the registers at $F9800000.
+    try bus.writeLong(0xCAFE_F00D, at: 0xF97F_FFFC)
+    #expect(try bus.longRead(at: 0xF97F_FFFC) == 0xCAFE_F00D)
+    #expect(bus.video.vramCapacity == 8 * 1024 * 1024)
 }
 
 @Test func quadra700RejectsUnverifiedVideoROM() {

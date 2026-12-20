@@ -56,12 +56,14 @@ private final class Failures: @unchecked Sendable {
 }
 
 /// Opt-in: MACCLASSIC_QUADRA_ROM and MACCLASSIC_QUADRA_DISK, a System 7.5 image that boots to
-/// the Finder; the image is only read.
+/// the Finder; the image is only read. MACCLASSIC_QUADRA_SIZES ("1920x1080,1600x1200")
+/// limits the run to those sizes.
 ///
 /// Every screen size the Quadra offers boots to a Finder whose screen is that size as the
 /// guest sees it (the main device's rectangle and depth), as the DAFB draws it, and with the
 /// menu bar legible, at each depth the size has. The stock monitors are told apart by their
-/// sense lines alone; the others are the two-page monitor's sResource cut down in memory.
+/// sense lines alone; the others are the BeigeBox XHD, the two-page monitor's sResource
+/// resized in memory.
 @Test func quadraScreenSizesBootToADesktopAtEveryDepth() throws {
     let env = ProcessInfo.processInfo.environment
     guard let romPath = env["MACCLASSIC_QUADRA_ROM"], let diskPath = env["MACCLASSIC_QUADRA_DISK"] else { return }
@@ -74,7 +76,10 @@ private final class Failures: @unchecked Sendable {
         ("800x600", .millions, [8, 32]), ("800x600", .thousands, [16]),
         ("1024x768", .millions, [8, 32]), ("1152x864", .millions, [8, 32]), ("1152x864", .thousands, [16]),
         ("1024x600", .millions, [32]),
-    ]
+        ("1600x1200", .millions, [8, 32]), ("1920x1080", .millions, [8, 32]),
+        // 1920x1200 is too large for millions of colors in 8 MB: asked for, it has thousands.
+        ("1920x1200", .millions, [1, 4, 8, 16]),
+    ].filter { testCase in env["MACCLASSIC_QUADRA_SIZES"].map { $0.split(separator: ",").contains(Substring(testCase.0)) } ?? true }
     let failures = Failures()
     DispatchQueue.concurrentPerform(iterations: cases.count) { index in
         let (size, colors, depths) = cases[index]
@@ -101,7 +106,7 @@ private final class Failures: @unchecked Sendable {
                 if let depth, pixelSize != depth { problems.append("depth \(pixelSize), asked \(depth)") }
                 if word(map + 4) & 0x3FFF < parts[0] * pixelSize / 8 { problems.append("rowBytes \(word(map + 4) & 0x3FFF)") }
                 if !text.contains("Edit") || !text.contains("Special") { problems.append("menu bar unreadable: \(text.prefix(80))") }
-                failures.note("\(label) @ \(pixelSize) bit: guest \(rect.w)x\(rect.h), frame \(frame.width)x\(frame.height), rowBytes \(word(map + 4) & 0x3FFF)")
+                failures.note("\(label) @ \(pixelSize) bit: guest \(rect.w)x\(rect.h), frame \(frame.width)x\(frame.height), rowBytes \(word(map + 4) & 0x3FFF), baseAddr \(String(long(map), radix: 16))")
                 if !problems.isEmpty { failures.add("\(label) @ \(depth.map(String.init) ?? "boot"): \(problems.joined(separator: "; "))") }
             }
             try check(nil)

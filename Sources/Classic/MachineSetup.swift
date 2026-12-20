@@ -22,12 +22,13 @@ enum MachineModel: String, CaseIterable {
         switch self {
         case .classic: return ["512x342", "800x600", "1024x768"]
         case .classicII: return ["512x342"]
-        case .quadra700: return ["640x480", "512x384", "640x870", "832x624", "800x600", "1024x768", "1152x864", "1152x870"]
+        case .quadra700: return ["640x480", "512x384", "640x870", "832x624", "800x600", "1024x768", "1152x864", "1152x870",
+                                 "1600x1200", "1920x1080", "1920x1200"]
         }
     }
 
     /// Whether this machine can be given a screen of `size` ("WxH"): any of its listed
-    /// sizes, and on the Quadra also a custom size up to the two-page monitor's 1152x870.
+    /// sizes, and on the Quadra also a custom size up to 1920x1200 (the BeigeBox XHD).
     func accepts(_ size: String) -> Bool {
         switch self {
         case .classic, .classicII: return resolutions.contains(size)

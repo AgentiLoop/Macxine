@@ -8,9 +8,11 @@
 public struct DAFB: Equatable, Sendable {
     public static let vramBase: UInt32 = 0xF900_0000
     public static let vramSize = 2 * 1024 * 1024
-    /// Emulator extension: the 1024x768 ROM patch adds a millions-of-colors mode that needs
-    /// 3 MB (4096-byte rows), so that monitor gets 4 MB, double the real DAFB maximum.
-    public static let extendedVRAMSize = 4 * 1024 * 1024
+    /// Emulator extension: the BeigeBox XHD (any extension size) gets 8 MB, four times the
+    /// real DAFB maximum: all of slot $9's space below the registers at $F9800000. The
+    /// System takes the frame buffer only from the sResource's minor base (slot space), so
+    /// this is as much as the guest can address: 1920x1080 fits in millions of colors.
+    public static let extendedVRAMSize = 8 * 1024 * 1024
     public var vramCapacity: Int { monitor.isExtension ? Self.extendedVRAMSize : Self.vramSize }
     public static let registerBase: UInt32 = 0xF980_0000
     /// The display on the cable. DAFB has no EDID: the ROM learns what is attached from
@@ -26,7 +28,7 @@ public struct DAFB: Equatable, Sendable {
         /// (some stock modes are a line off). Nil takes the size from the timing.
         public let width: Int?, height: Int?
         /// An emulator extension: the stock two-page color monitor's sResource, with its
-        /// PixMaps cut down to `width` x `height` in the in-memory ROM (`Quadra700.prepareROM`).
+        /// PixMaps resized to `width` x `height` in the in-memory ROM (`Quadra700.prepareROM`).
         public let isExtension: Bool
 
         private static let ground: UInt8 = 8
@@ -56,15 +58,16 @@ public struct DAFB: Equatable, Sendable {
         /// The 1024x768 extension, kept under its first name.
         public static let rgb1024x768 = extended(width: 1024, height: 768)
 
-        /// Any size up to the two-page monitor's 1152x870, on its sense wiring and timings.
+        /// The BeigeBox XHD: an emulated display of any size up to 1920x1200, on the two-page
+        /// monitor's sense wiring and timings.
         public static func extended(width: Int, height: Int) -> Monitor {
-            Monitor("\(width)x\(height) (extension)", wiring: standard(0), size: (width, height), isExtension: true)
+            Monitor("BeigeBox XHD", wiring: standard(0), size: (width, height), isExtension: true)
         }
 
         /// The stock monitors, in the order a menu lists them.
         public static let stock: [Monitor] = [.rgb512x384, .hiRes640x480, .portrait640x870, .rgb832x624, .rgb1152x870]
         /// The largest extension size, and what the raster must be a multiple of.
-        public static let largestExtension = (width: 1152, height: 870), granularity = 8
+        public static let largestExtension = (width: 1920, height: 1200), granularity = 8
 
         /// The monitor for a "WxH" screen size: a stock monitor when there is one of that
         /// size, otherwise an extension size if the two-page monitor's sResource can hold it.
@@ -84,6 +87,11 @@ public struct DAFB: Equatable, Sendable {
 
         /// "WxH" as `init(resolution:)` takes it.
         public var resolution: String { "\(width ?? 640)x\(height ?? 480)" }
+
+        /// Whether a millions-of-colors screen of this size fits in the BeigeBox XHD's VRAM,
+        /// past the 4 KB the System leaves before the picture (1920x1200 does not; it gets
+        /// thousands).
+        public var supportsMillions: Bool { (width ?? 640) * 4 * (height ?? 480) + 0x1000 <= DAFB.extendedVRAMSize }
 
         /// The levels of the three sense lines (bit set: low) when the Mac drives the lines
         /// in `driven` low: a line is low if it is driven, grounded or joined to one that is.

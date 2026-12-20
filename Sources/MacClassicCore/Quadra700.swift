@@ -76,8 +76,9 @@ public struct Quadra700 {
         try reset()
     }
 
-    /// Opt-in emulator extension: reduce the color two-page PixMaps to the monitor's size
-    /// (`DAFB.Monitor.extended`, anything up to 1152x870). Stock monitors need no patch.
+    /// Opt-in emulator extension, the BeigeBox XHD: resize the color two-page PixMaps to the
+    /// monitor's size (`DAFB.Monitor.extended`, anything up to 1920x1200), with 8 MB of VRAM.
+    /// Stock monitors need no patch.
     /// Keep indexed modes in their stock slots; the final slot is thousands OR millions.
     /// Only the verified 420DBFF3 ROM is supported, and the caller's ROM is never modified.
     static func prepareROM(_ original: [UInt8], monitor: DAFB.Monitor,
@@ -95,7 +96,20 @@ public struct Quadra700 {
             patched[offset + 6] = UInt8(width >> 8)
             patched[offset + 7] = UInt8(width & 0xFF)
         }
-        configureDirectColorMode(&patched, maximumColors: maximumColors, width: width, height: height)
+        // Indexed rows: the stock 576 bytes at 1, 2 and 4 bits and 1152 at 8 bits, widened for
+        // screens wider than 1152 (half the width, and the width). Each PixMap's rowBytes is
+        // the word before its bounds; the matching DAFB stride (longwords) is in the mode's
+        // hardware record.
+        for (bounds, record, minimum, perPixel) in [(0xF91BA, 0xF7BE8, 576, 1), (0xF974C, 0xF7C30, 576, 1),
+                                                    (0xF9C82, 0xF7C78, 576, 1), (0xFA0FE, 0xF7CC0, 1152, 2)] {
+            let rowBytes = max(minimum, width * perPixel / 2)
+            let stride = rowBytes / 4
+            patched.replaceSubrange(bounds - 2..<bounds, with: [UInt8(rowBytes >> 8), UInt8(rowBytes & 0xFF)])
+            patched.replaceSubrange(record + 4..<record + 6, with: [UInt8(stride >> 8), UInt8(stride & 0xFF)])
+        }
+        // Millions of colors where the screen fits in VRAM, otherwise thousands.
+        configureDirectColorMode(&patched, maximumColors: monitor.supportsMillions ? maximumColors : .thousands,
+                                 width: width, height: height)
         // Recalculate the declaration ROM's rotate-and-add CRC (CRC bytes are skipped).
         var crc: UInt32 = 0
         for offset in 0xF58F0..<patched.count {
@@ -130,8 +144,9 @@ public struct Quadra700 {
         rom.replaceSubrange(block + 4..<block + 10, with: [0, 0, 0, 0, UInt8(rowBytes >> 8), UInt8(rowBytes & 0xFF)])
         rom.replaceSubrange(block + 0x24..<block + 0x26, with: [0, millions ? 32 : 16])
         rom.replaceSubrange(block + 0x28..<block + 0x2A, with: [0, millions ? 8 : 5])
-        // Video memory the mode needs, in 64 KB units, for the larger of the two depths.
-        let units = (width * 4 * height + 0xFFFF) / 0x10000
+        // Video memory the mode needs, in 64 KB units, for the larger of the two depths, at
+        // most the BeigeBox XHD's 8 MB.
+        let units = (min(width * 4 * height, DAFB.extendedVRAMSize) + 0xFFFF) / 0x10000
         rom.replaceSubrange(0xF6ECE..<0xF6ED2, with: [UInt8(units >> 8), UInt8(units & 0xFF), 0x00, 0x00])
         // ID 207 uses ID 239's five-mode resource and matching hardware table.
         rom.replaceSubrange(0xF59C1..<0xF59C4, with: [0x00, 0x0E, 0x68])
@@ -463,7 +478,7 @@ public struct Quadra700Bus: M68KBus {
         }
     }
 
-    /// DAFB VRAM ($F9000000–$F91FFFFF) and registers ($F9800000–$F98003FF).
+    /// DAFB VRAM ($F9000000–$F91FFFFF; the BeigeBox XHD's to $F97FFFFF) and registers ($F9800000–$F98003FF).
     private mutating func videoRead(_ address: UInt32) -> UInt8? {
         if address >= DAFB.vramBase && address < DAFB.vramBase + UInt32(video.vramCapacity) { return video.readVRAM(Int(address - DAFB.vramBase)) }
         if address >= DAFB.registerBase && address < DAFB.registerBase + 0x400 {

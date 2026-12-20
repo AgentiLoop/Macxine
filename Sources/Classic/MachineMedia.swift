@@ -86,8 +86,11 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         ])
         speedItem.target = self
         speedItem.state = UserDefaults.standard.bool(forKey: "ShowSpeed") ? .on : .off
-        let sizes = ["512x342", "512x384", "640x480", "640x870", "800x600", "832x624", "1024x768", "1152x864", "1152x870"].map { size -> NSMenuItem in
-            let entry = item(size, #selector(chooseResolution(_:)))
+        let sizes = ["512x342", "512x384", "640x480", "640x870", "800x600", "832x624", "1024x768", "1152x864", "1152x870",
+                     "1600x1200", "1920x1080", "1920x1200"].map { size -> NSMenuItem in
+            // Sizes only the Quadra's emulated BeigeBox XHD display has carry its name.
+            let xhd = DAFB.Monitor(resolution: size)?.isExtension == true && !MachineModel.classic.resolutions.contains(size)
+            let entry = item(xhd ? "\(size) (BeigeBox XHD)" : size, #selector(chooseResolution(_:)))
             entry.representedObject = size
             return entry
         }
