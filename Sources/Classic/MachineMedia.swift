@@ -94,7 +94,8 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
             entry.representedObject = size
             return entry
         }
-        add("View", [submenu("Screen Size", sizes), speedItem, item("Show Log in Finder", #selector(showLog))])
+        add("View", [speedItem, item("Show Log in Finder", #selector(showLog))])
+        add("Monitors", sizes)
         NSApplication.shared.mainMenu = main
     }
 

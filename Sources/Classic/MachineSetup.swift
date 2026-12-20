@@ -239,7 +239,7 @@ struct MachineSetup {
     popup.selectItem(at: sizes.firstIndex(of: current) ?? 0)
     let alert = NSAlert()
     alert.messageText = "Start the \(model.name) at which screen size?"
-    alert.informativeText = "View > Screen Size changes it later, with a restart."
+    alert.informativeText = "The Monitors menu changes it later, with a restart."
     alert.accessoryView = popup
     alert.addButton(withTitle: "Start Up")
     alert.addButton(withTitle: "Quit")

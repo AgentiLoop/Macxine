@@ -28,7 +28,7 @@ do not restore this media or these window settings. Missing images are skipped;
 unreadable or locked remembered auxiliary images leave their drives empty and
 produce a combined startup warning without blocking the other drives. An invalid
 image explicitly named on the command line remains a launch error (exit status 2).
-Use **View > Screen Size** to change resolution (with a confirmed restart).
+Use the **Monitors** menu to change resolution (with a confirmed restart).
 PRAM's 256 bytes are saved per model when the emulation worker stops and restored
 on its next window launch. Force-killing the process does not guarantee saving.
 Concurrent windows of the same model use the last PRAM state saved.
