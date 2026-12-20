@@ -217,14 +217,20 @@ public struct Quadra700 {
     /// emulators do for an absolute pointer) and the cursor task, which runs on every
     /// vertical blank, takes it from there. Buttons still go over ADB.
     public mutating func movePointer(dx: Int, dy: Int) {
-        guard dx != 0 || dy != 0 else { return }
+        guard dx != 0 || dy != 0, let v = try? bus.readWord(at: 0x82C), let h = try? bus.readWord(at: 0x82E) else { return }
+        placePointer(h: Int(Int16(bitPattern: h)) + dx, v: Int(Int16(bitPattern: v)) + dy)
+    }
+
+    /// Puts the pointer at `h`, `v` in global coordinates (on the main screen, its pixel),
+    /// the same way `movePointer` does: this is how the host's pointer and the guest's are
+    /// kept in the same place.
+    public mutating func placePointer(h: Int, v: Int) {
         func word(_ address: UInt32) -> Int? { (try? bus.readWord(at: address)).map { Int(Int16(bitPattern: $0)) } }
         func put(_ value: Int, _ address: UInt32) {
             try? bus.writeWord(UInt16(truncatingIfNeeded: value), at: address)
         }
-        guard var v = word(0x82C), var h = word(0x82E) else { return }
-        v += dy
-        h += dx
+        var v = v, h = h
+        guard v != word(0x82C) || h != word(0x82E) else { return }
         // CrsrPin: the rectangle the cursor is kept in, top, left, bottom, right. Empty
         // before the system has set it up.
         if let top = word(0x834), let left = word(0x836), let bottom = word(0x838), let right = word(0x83A),

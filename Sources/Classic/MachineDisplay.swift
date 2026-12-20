@@ -9,6 +9,17 @@ final class PixelView: MetalScreenView {
     var onCaptureChange: (() -> Void)?
     var isCaptured: Bool { captured }
     var onMouse: ((Int, Int, Bool) -> Void)?
+    /// The guest's pointer, at a guest pixel, and the button.
+    var onPoint: ((Int, Int, Bool) -> Void)?
+    /// The guest's pointer follows the host's over the screen (`onPoint`), with the host's
+    /// hidden there, instead of the mouse being captured.
+    var absolutePointer = false {
+        didSet {
+            if absolutePointer { releaseInput() }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private static let hiddenCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
     var onRelease: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var captured = false
@@ -86,7 +97,35 @@ final class PixelView: MetalScreenView {
         modifiers = event.modifierFlags
     }
 
+    /// Where the guest screen is drawn in the view, letterboxed as `MetalScreenView` draws it.
+    private var screenRect: NSRect {
+        let scale = min(bounds.width / guestSize.width, bounds.height / guestSize.height)
+        let size = NSSize(width: guestSize.width * scale, height: guestSize.height * scale)
+        return NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+
+    override func resetCursorRects() {
+        if absolutePointer { addCursorRect(screenRect, cursor: Self.hiddenCursor) }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// Sends the guest pixel under the host's pointer, kept on the screen.
+    private func placePointer(_ event: NSEvent) {
+        let screen = screenRect
+        guard screen.width > 0, screen.height > 0 else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let x = Int((p.x - screen.minX) / screen.width * guestSize.width)
+        let y = Int((isFlipped ? p.y - screen.minY : screen.maxY - p.y) / screen.height * guestSize.height)
+        onPoint?(max(0, min(Int(guestSize.width) - 1, x)), max(0, min(Int(guestSize.height) - 1, y)), buttonDown)
+    }
+
     private func moveMouse(_ event: NSEvent) {
+        if absolutePointer { placePointer(event); return }
         guard captured, bounds.width > 0, bounds.height > 0 else { return }
         let scale = min(bounds.width / guestSize.width, bounds.height / guestSize.height)
         remainder.x += event.deltaX / scale
@@ -101,6 +140,11 @@ final class PixelView: MetalScreenView {
     override func mouseDragged(with event: NSEvent) { moveMouse(event) }
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if absolutePointer {
+            buttonDown = true
+            placePointer(event)
+            return
+        }
         if !captured {
             guard window?.isKeyWindow == true, CGAssociateMouseAndMouseCursorPosition(0) == .success else { return }
             captured = true
@@ -117,6 +161,7 @@ final class PixelView: MetalScreenView {
     override func mouseUp(with event: NSEvent) {
         guard buttonDown else { return }
         buttonDown = false
+        if absolutePointer { placePointer(event); return }
         onMouse?(0, 0, false)
     }
 
@@ -254,8 +299,11 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
         imageView.desktopTransfer = engine.media.hardDisk(id: 0)?.desktopTransfer
         imageView.onKey = { code, down in engine.send(.key(code, down)) }
         imageView.onMouse = { dx, dy, down in engine.send(.mouse(dx, dy, down)) }
+        imageView.onPoint = { x, y, down in engine.send(.point(x, y, down)) }
         imageView.onRelease = { engine.send(.release) }
-        imageView.setAccessibilityLabel("\(engine.machineName) display — click to capture mouse; Escape releases")
+        imageView.absolutePointer = engine.hasAbsolutePointer
+        imageView.setAccessibilityLabel(engine.hasAbsolutePointer ? "\(engine.machineName) display"
+                                        : "\(engine.machineName) display — click to capture mouse; Escape releases")
         romItem.title = setup.romDescription
         drives = engine.collect().drives
     }

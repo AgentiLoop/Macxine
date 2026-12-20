@@ -25,10 +25,20 @@ protocol EmulatedMachine: MediaMachine, SendableMetatype {
     func framebuffer() -> PackedFramebuffer
     mutating func key(_ code: UInt8, down: Bool)
     mutating func mouse(dx: Int, dy: Int, down: Bool)
+    /// The machine can put its pointer where the host's is (`point`), so the mouse needs no
+    /// capturing.
+    static var hasAbsolutePointer: Bool { get }
+    /// Puts the pointer at `x`, `y` on the guest's screen, with the button `down` or not.
+    mutating func point(x: Int, y: Int, down: Bool)
     mutating func releaseInput()
     /// The registers, for the log when execution halts.
     var registerLines: [String] { get }
     func saveScreen(to path: String) throws
+}
+
+extension EmulatedMachine {
+    static var hasAbsolutePointer: Bool { false }
+    mutating func point(x: Int, y: Int, down: Bool) {}
 }
 
 extension Quadra700: EmulatedMachine {
@@ -47,6 +57,11 @@ extension Quadra700: EmulatedMachine {
     mutating func key(_ code: UInt8, down: Bool) { bus.adb.key(code, down: down) }
     mutating func mouse(dx: Int, dy: Int, down: Bool) {
         movePointer(dx: dx, dy: dy)
+        bus.adb.mouse(dx: 0, dy: 0, down: down)
+    }
+    static var hasAbsolutePointer: Bool { true }
+    mutating func point(x: Int, y: Int, down: Bool) {
+        placePointer(h: x, v: y)
         bus.adb.mouse(dx: 0, dy: 0, down: down)
     }
     mutating func releaseInput() { bus.adb.releaseInput() }
@@ -154,7 +169,7 @@ struct DriveStatus: Equatable {
 }
 
 enum EmulatorInput: Sendable {
-    case key(UInt8, Bool), mouse(Int, Int, Bool), release
+    case key(UInt8, Bool), mouse(Int, Int, Bool), point(Int, Int, Bool), release
     /// A change of media or a restart, made between instructions.
     case media(MediaCommand)
 }
@@ -176,6 +191,8 @@ protocol MachineEngine: AnyObject {
     var audioSampleRate: Double { get }
     var audioChannels: Int { get }
     var isTurbo: Bool { get set }
+    /// The guest's pointer follows the host's (`EmulatorInput.point`) instead of being captured.
+    var hasAbsolutePointer: Bool { get }
     /// The emulation thread exists.
     var isActive: Bool { get }
     func start()
@@ -192,6 +209,10 @@ protocol MachineEngine: AnyObject {
     /// The registers and recent program counters. Read only while the machine is stopped.
     var stopReport: [String] { get }
     func saveScreen(to path: String) throws
+}
+
+extension MachineEngine {
+    var hasAbsolutePointer: Bool { false }
 }
 
 /// Runs a machine on its own thread at its emulated rate, so that drawing, AppKit events
@@ -238,6 +259,8 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
         get { lock.withLock { turbo } }
         set { lock.withLock { turbo = newValue } }
     }
+
+    var hasAbsolutePointer: Bool { Machine.hasAbsolutePointer }
 
     var isActive: Bool { lock.withLock { active } }
 
@@ -297,6 +320,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
             switch input {
             case .key(let code, let down): machine.key(code, down: down)
             case .mouse(let dx, let dy, let down): machine.mouse(dx: dx, dy: dy, down: down)
+            case .point(let x, let y, let down): machine.point(x: x, y: y, down: down)
             case .release: machine.releaseInput()
             case .media(let command):
                 machine.apply(command)
