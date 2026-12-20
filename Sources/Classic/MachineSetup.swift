@@ -22,7 +22,16 @@ enum MachineModel: String, CaseIterable {
         switch self {
         case .classic: return ["512x342", "800x600", "1024x768"]
         case .classicII: return ["512x342"]
-        case .quadra700: return ["640x480", "1024x768"]
+        case .quadra700: return ["640x480", "512x384", "640x870", "832x624", "800x600", "1024x768", "1152x864", "1152x870"]
+        }
+    }
+
+    /// Whether this machine can be given a screen of `size` ("WxH"): any of its listed
+    /// sizes, and on the Quadra also a custom size up to the two-page monitor's 1152x870.
+    func accepts(_ size: String) -> Bool {
+        switch self {
+        case .classic, .classicII: return resolutions.contains(size)
+        case .quadra700: return DAFB.Monitor(resolution: size) != nil
         }
     }
 
@@ -175,7 +184,7 @@ struct MachineSetup {
 
     func quadra() throws -> Quadra700 {
         do {
-            return try Quadra700(rom: romBytes(), monitor: resolution == "1024x768" ? .rgb1024x768 : .hiRes640x480,
+            return try Quadra700(rom: romBytes(), monitor: DAFB.Monitor(resolution: resolution ?? model.resolutions[0]) ?? .hiRes640x480,
                                  maximumColors: maximumColors, processor: cpuUpgrade ? .quadDoubler : .mc68040, jit: jit, idleSkip: true)
         } catch Quadra700BusError.unsupportedVideoROM {
             throw SetupError.screenNeedsOtherROM(rom, resolution ?? model.resolutions[0], model)

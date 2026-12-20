@@ -11,12 +11,94 @@ public struct DAFB: Equatable, Sendable {
     /// Emulator extension: the 1024x768 ROM patch adds a millions-of-colors mode that needs
     /// 3 MB (4096-byte rows), so that monitor gets 4 MB, double the real DAFB maximum.
     public static let extendedVRAMSize = 4 * 1024 * 1024
-    public var vramCapacity: Int { monitor == .rgb1024x768 ? Self.extendedVRAMSize : Self.vramSize }
+    public var vramCapacity: Int { monitor.isExtension ? Self.extendedVRAMSize : Self.vramSize }
     public static let registerBase: UInt32 = 0xF980_0000
-    public static let monitorSense: UInt8 = 6
-    public enum Monitor: Sendable {
-        /// 1024x768 uses the Quadra700 in-memory ROM extension, not a stock monitor ID.
-        case hiRes640x480, rgb1024x768
+    /// The display on the cable. DAFB has no EDID: the ROM learns what is attached from
+    /// three sense lines, the way Apple's monitors were told apart, and then chooses one of
+    /// the video sResources in its declaration ROM (one per monitor, each with its own
+    /// timings and PixMap sizes).
+    public struct Monitor: Equatable, Sendable {
+        public let name: String
+        /// What the monitor's cable joins together: bits 0-2 are the sense lines and bit 3
+        /// is ground, one entry for each set of nodes that are connected.
+        public let wiring: [UInt8]
+        /// The picture the guest draws, when the timing registers cannot say it exactly
+        /// (some stock modes are a line off). Nil takes the size from the timing.
+        public let width: Int?, height: Int?
+        /// An emulator extension: the stock two-page color monitor's sResource, with its
+        /// PixMaps cut down to `width` x `height` in the in-memory ROM (`Quadra700.prepareROM`).
+        public let isExtension: Bool
+
+        private static let ground: UInt8 = 8
+        private init(_ name: String, wiring: [UInt8], size: (Int, Int)? = nil, isExtension: Bool = false) {
+            self.name = name
+            self.wiring = wiring
+            width = size?.0
+            height = size?.1
+            self.isExtension = isExtension
+        }
+
+        /// Sense lines that a standard monitor connects to ground; the code is the lines
+        /// left open (Apple's table: 6 is the 13-inch RGB, 2 the 12-inch RGB, 1 portrait).
+        private static func standard(_ code: UInt8) -> [UInt8] { [(~code & 7) | ground] }
+
+        /// 13-inch RGB (sense code 6), the Quadra 700's default.
+        public static let hiRes640x480 = Monitor("13-inch RGB", wiring: standard(6))
+        /// 12-inch RGB (sense code 2).
+        public static let rgb512x384 = Monitor("12-inch RGB", wiring: standard(2), size: (512, 384))
+        /// Portrait display (sense code 1).
+        public static let portrait640x870 = Monitor("Portrait", wiring: standard(1), size: (640, 870))
+        /// 16-inch RGB: sense lines 0 and 2 joined, none to ground. A standard code of 7
+        /// makes the ROM try the extended protocol, which reads that join.
+        public static let rgb832x624 = Monitor("16-inch RGB", wiring: [0b0101], size: (832, 624))
+        /// Two-page color (sense code 0), 1152x870: the stock monitor the extension modes borrow.
+        public static let rgb1152x870 = Monitor("21-inch two-page color", wiring: standard(0), size: (1152, 870))
+        /// The 1024x768 extension, kept under its first name.
+        public static let rgb1024x768 = extended(width: 1024, height: 768)
+
+        /// Any size up to the two-page monitor's 1152x870, on its sense wiring and timings.
+        public static func extended(width: Int, height: Int) -> Monitor {
+            Monitor("\(width)x\(height) (extension)", wiring: standard(0), size: (width, height), isExtension: true)
+        }
+
+        /// The stock monitors, in the order a menu lists them.
+        public static let stock: [Monitor] = [.rgb512x384, .hiRes640x480, .portrait640x870, .rgb832x624, .rgb1152x870]
+        /// The largest extension size, and what the raster must be a multiple of.
+        public static let largestExtension = (width: 1152, height: 870), granularity = 8
+
+        /// The monitor for a "WxH" screen size: a stock monitor when there is one of that
+        /// size, otherwise an extension size if the two-page monitor's sResource can hold it.
+        public init?(resolution text: String) {
+            let parts = text.split(separator: "x").compactMap { Int($0) }
+            guard parts.count == 2, text.split(separator: "x").count == 2 else { return nil }
+            let (w, h) = (parts[0], parts[1])
+            if let stock = Self.stock.first(where: { $0.width ?? 640 == w && $0.height ?? 480 == h }) {
+                self = stock
+            } else if w >= 512, h >= 342, w <= Self.largestExtension.width, h <= Self.largestExtension.height,
+                      w % Self.granularity == 0, h % Self.granularity == 0 {
+                self = Self.extended(width: w, height: h)
+            } else {
+                return nil
+            }
+        }
+
+        /// "WxH" as `init(resolution:)` takes it.
+        public var resolution: String { "\(width ?? 640)x\(height ?? 480)" }
+
+        /// The levels of the three sense lines (bit set: low) when the Mac drives the lines
+        /// in `driven` low: a line is low if it is driven, grounded or joined to one that is.
+        func senseLow(driven: UInt8) -> UInt8 {
+            var low = (driven & 7) | Self.ground
+            var changed = true
+            while changed {
+                changed = false
+                for group in wiring where group & low != 0 && group | low != low {
+                    low |= group
+                    changed = true
+                }
+            }
+            return low & 7
+        }
     }
     public var monitor: Monitor = .hiRes640x480
 
@@ -56,7 +138,7 @@ public struct DAFB: Equatable, Sendable {
         // bus control $BE, x555 on a Quadra 950's AC842a once its PCBR1 holds $C0 (MAME
         // dafb_q950_device). The Quadra 700's AC842 has no 16-bit mode and the System's DAFB
         // driver never writes PCBR1 here, so take bits 1-4 all set as x555 directly.
-        if monitor == .rgb1024x768 && pixelControl & 0x1E == 0x1E { return 16 }
+        if monitor.isExtension && pixelControl & 0x1E == 0x1E { return 16 }
         switch pixelControl & 0x1C {
         case 0x08: return 2
         case 0x10: return 4
@@ -70,17 +152,24 @@ public struct DAFB: Equatable, Sendable {
     /// beyond MAME's clock divider rule).
     public var width: Int {
         let active = Int(horizontal[8]) - Int(horizontal[7])
-        if monitor == .rgb1024x768, active > 0 { return 1024 }
+        if let width = monitor.width, active > 0 { return width }
         let divider = 1 << Int((pixelControl & 0x60) >> 5)
         if config & 8 != 0 { return max(0, active / divider - 23) }
         return max(0, active * divider)
     }
     public var height: Int {
         let lines = (Int(vertical[5]) >> 1) - (Int(vertical[4]) >> 1)
-        if monitor == .rgb1024x768, lines > 0 { return 768 }
+        if let height = monitor.height, lines > 0 { return height }
         return max(0, config & 4 != 0 ? lines << 1 : lines)
     }
     public var rowBytes: Int { config & 8 != 0 ? 1024 : Int(stride) }
+
+    /// Where the picture starts in video memory. In the 12-inch RGB monitor's 1-bit mode
+    /// (configuration bit 6) the ROM programs the base register 512 bytes below the
+    /// address the System draws its screen at (the main device's baseAddr; measured on a
+    /// booted System 7.5.5: base $E00, baseAddr $1000), so the picture is taken from where
+    /// the System drew it. At 2, 4 and 8 bits the two agree.
+    var scanoutStart: Int { Int(base) + (config & 0x40 != 0 && bitsPerPixel == 1 ? 0x200 : 0) }
 
     /// Once per frame: raises the vertical-blank (Swatch register 4 bit 0) and cursor
     /// scanline (bit 2) interrupts when enabled. Both fire at frame granularity here.
@@ -160,10 +249,10 @@ public struct DAFB: Equatable, Sendable {
         }
     }
 
-    /// The experimental mode reuses the 1152x870 color two-page timings and stride;
-    /// its ROM PixMap bounds and visible raster are reduced to 1024x768.
+    /// An extension monitor reuses the 1152x870 color two-page timings and stride; its ROM
+    /// PixMap bounds and visible raster are reduced to its own size.
     private func monitorSenseLines() -> UInt8 {
-        monitor == .rgb1024x768 ? 7 : Self.monitorSense ^ 7
+        monitor.senseLow(driven: monitorID)
     }
 
     private mutating func swatchRead(_ register: Int) -> UInt32 {
@@ -247,7 +336,7 @@ public struct DAFB: Equatable, Sendable {
         let width = min(width, 2048), height = min(height, 2048)
         guard displayEnabled, width > 0, height > 0 else { return (0, 0) }
         if buffer.count != width * height * 4 { buffer = [UInt8](repeating: 255, count: width * height * 4) }
-        let bits = bitsPerPixel, start = Int(base), row = rowBytes, capacity = vramCapacity
+        let bits = bitsPerPixel, start = scanoutStart, row = rowBytes, capacity = vramCapacity
         vram.withUnsafeBufferPointer { vram in
             palette.withUnsafeBufferPointer { palette in
                 buffer.withUnsafeMutableBufferPointer { out in
@@ -286,7 +375,7 @@ public struct DAFB: Equatable, Sendable {
         guard displayEnabled, width > 0, height > 0 else { return (0, 0, []) }
         var pixels = [UInt32](repeating: 0, count: width * height)
         let bits = bitsPerPixel
-        let start = Int(base), row = rowBytes
+        let start = scanoutStart, row = rowBytes
         for y in 0..<height {
             let line = start + y * row
             for x in 0..<width {

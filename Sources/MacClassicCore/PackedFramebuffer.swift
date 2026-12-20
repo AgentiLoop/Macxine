@@ -26,7 +26,7 @@ public struct PackedFramebuffer: Equatable, Sendable {
     public init(_ video: DAFB) {
         let width = video.displayEnabled ? min(video.width, 2048) : 0
         let height = video.displayEnabled ? min(video.height, 2048) : 0
-        let start = min(Int(video.base), video.vramCapacity)
+        let start = min(video.scanoutStart, video.vramCapacity)
         let count = width > 0 && height > 0
             ? min((height - 1) * video.rowBytes + (width * video.bitsPerPixel + 7) / 8,
                   video.vramCapacity - start) : 0

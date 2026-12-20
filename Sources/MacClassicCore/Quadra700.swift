@@ -76,24 +76,26 @@ public struct Quadra700 {
         try reset()
     }
 
-    /// Opt-in emulator extension: reduce the color two-page PixMaps to 1024x768.
+    /// Opt-in emulator extension: reduce the color two-page PixMaps to the monitor's size
+    /// (`DAFB.Monitor.extended`, anything up to 1152x870). Stock monitors need no patch.
     /// Keep indexed modes in their stock slots; the final slot is thousands OR millions.
     /// Only the verified 420DBFF3 ROM is supported, and the caller's ROM is never modified.
     static func prepareROM(_ original: [UInt8], monitor: DAFB.Monitor,
                            maximumColors: MaximumColors = .millions) throws -> [UInt8] {
-        guard monitor == .rgb1024x768 else { return original }
+        guard monitor.isExtension, let width = monitor.width, let height = monitor.height else { return original }
         let digest = SHA256.hash(data: Data(original)).map { String(format: "%02x", $0) }.joined()
         guard digest == "c2093476e9c9a7d76973910a91fbfba23ca71163b84eb2623adf8608a6b03ed2" else {
             throw Quadra700BusError.unsupportedVideoROM
         }
         var patched = original
+        // PixMap bounds: bottom and right, big-endian words after the zero top and left.
         for offset in [0xF91BA, 0xF974C, 0xF9C82, 0xFA0FE, 0xFA356] {
-            patched[offset + 4] = 3
-            patched[offset + 5] = 0
-            patched[offset + 6] = 4
-            patched[offset + 7] = 0
+            patched[offset + 4] = UInt8(height >> 8)
+            patched[offset + 5] = UInt8(height & 0xFF)
+            patched[offset + 6] = UInt8(width >> 8)
+            patched[offset + 7] = UInt8(width & 0xFF)
         }
-        configureDirectColorMode(&patched, maximumColors: maximumColors)
+        configureDirectColorMode(&patched, maximumColors: maximumColors, width: width, height: height)
         // Recalculate the declaration ROM's rotate-and-add CRC (CRC bytes are skipped).
         var crc: UInt32 = 0
         for offset in 0xF58F0..<patched.count {
@@ -120,21 +122,26 @@ public struct Quadra700 {
 
     /// Preserve stock mode IDs for the System's indexed-palette programming. The fifth
     /// mode is the selected direct depth, rather than shifting 4/8-bit modes down a slot.
-    static func configureDirectColorMode(_ rom: inout [UInt8], maximumColors: MaximumColors) {
+    static func configureDirectColorMode(_ rom: inout [UInt8], maximumColors: MaximumColors, width: Int, height: Int) {
         let millions = maximumColors == .millions
+        // Rows are exactly as wide as the screen: 4096 bytes at 1024 in millions of colors.
+        let rowBytes = width * (millions ? 4 : 2)
         let block = 0xFA34C
-        rom.replaceSubrange(block + 4..<block + 10, with: [0, 0, 0, 0, millions ? 0x10 : 0x08, 0x00])
+        rom.replaceSubrange(block + 4..<block + 10, with: [0, 0, 0, 0, UInt8(rowBytes >> 8), UInt8(rowBytes & 0xFF)])
         rom.replaceSubrange(block + 0x24..<block + 0x26, with: [0, millions ? 32 : 16])
         rom.replaceSubrange(block + 0x28..<block + 0x2A, with: [0, millions ? 8 : 5])
-        rom.replaceSubrange(0xF6ECE..<0xF6ED2, with: [0x00, 0x30, 0x00, 0x00])
+        // Video memory the mode needs, in 64 KB units, for the larger of the two depths.
+        let units = (width * 4 * height + 0xFFFF) / 0x10000
+        rom.replaceSubrange(0xF6ECE..<0xF6ED2, with: [UInt8(units >> 8), UInt8(units & 0xFF), 0x00, 0x00])
         // ID 207 uses ID 239's five-mode resource and matching hardware table.
         rom.replaceSubrange(0xF59C1..<0xF59C4, with: [0x00, 0x0E, 0x68])
         rom.replaceSubrange(0xF7619..<0xF761C, with: [0x00, 0x05, 0xB8])
-        rom.replaceSubrange(0xF7D08..<0xF7D0E, with: [0x00, 0x07, 0x00, 0x00, millions ? 0x04 : 0x02, 0x00])
+        // The DAFB stride register counts longwords.
+        let stride = rowBytes / 4
+        rom.replaceSubrange(0xF7D08..<0xF7D0E, with: [0x00, 0x07, 0x00, 0x00, UInt8(stride >> 8), UInt8(stride & 0xFF)])
         rom.replaceSubrange(0xF7D4C..<0xF7D50, with: [0, 0, 0, 0])
         rom[0xF7D39] = millions ? 0xDC : 0xBE
     }
-
 
     public mutating func reset() throws {
         bus.restoreROMOverlay()

@@ -29,7 +29,7 @@ var diskPath: String?
 var writableDisk = false
 var noDisk = false
 var machineName: String?
-let usage = "Usage: Macxine [ROM path] [instruction limit: default unlimited with --display, otherwise 100000; 0 = unlimited] [--machine classic|classic2|quadra700] [--disk image (read-only) | --writable-disk working-copy.img | --no-disk (with --display: do not attach the startup disk last used)] [--display] [--resolution 512x342|640x480|800x600|1024x768] [--thousands | --millions (Quadra 1024x768 maximum colors; default millions)] [--floppy image] [--floppy2 image] [--cd image] [--second-disk image] [--turbo (with --display: start unthrottled; Control-Command-T toggles)] [--cpu-upgrade (Quadra 700: Sonnet QuadDoubler, a 50 MHz 68040)] [--jit (Quadra 700: run the 68040 with compiled blocks, Apple silicon only)] [--snapshot path.png]\nWithout a ROM path the ROM last used in a window is used; with --display and none remembered, a file panel asks. Without --machine a ROM path decides by the file's size (512 KiB Classic, or Classic II by its checksum 3193670E; 1 MiB Quadra 700). With no arguments at all a window opens with the machine used last."
+let usage = "Usage: Macxine [ROM path] [instruction limit: default unlimited with --display, otherwise 100000; 0 = unlimited] [--machine classic|classic2|quadra700] [--disk image (read-only) | --writable-disk working-copy.img | --no-disk (with --display: do not attach the startup disk last used)] [--display] [--resolution 512x342|512x384|640x480|640x870|800x600|832x624|1024x768|1152x864|1152x870 (or WxH up to 1152x870 on the Quadra)] [--thousands | --millions (Quadra 1024x768 maximum colors; default millions)] [--floppy image] [--floppy2 image] [--cd image] [--second-disk image] [--turbo (with --display: start unthrottled; Control-Command-T toggles)] [--cpu-upgrade (Quadra 700: Sonnet QuadDoubler, a 50 MHz 68040)] [--jit (Quadra 700: run the 68040 with compiled blocks, Apple silicon only)] [--snapshot path.png]\nWithout a ROM path the ROM last used in a window is used; with --display and none remembered, a file panel asks. Without --machine a ROM path decides by the file's size (512 KiB Classic, or Classic II by its checksum 3193670E; 1 MiB Quadra 700). With no arguments at all a window opens with the machine used last."
 var resolution: String?
 var maximumColors: Quadra700.MaximumColors?
 var turbo = false
@@ -63,8 +63,8 @@ while index < arguments.count {
         maximumColors = arguments[index] == "--thousands" ? .thousands : .millions
     case "--resolution":
         index += 1
-        guard index < arguments.count, ["512x342", "640x480", "800x600", "1024x768"].contains(arguments[index]) else {
-            print("--resolution requires 512x342, 640x480, 800x600 or 1024x768 (availability depends on machine).")
+        guard index < arguments.count, arguments[index].range(of: #"^[0-9]+x[0-9]+$"#, options: .regularExpression) != nil else {
+            print("--resolution requires a size such as 640x480, 800x600 or 1024x768 (availability depends on machine; see --help).")
             exit(2)
         }
         resolution = arguments[index]
@@ -154,7 +154,7 @@ let setup: MachineSetup = MainActor.assumeIsolated {
     }
     if display {
         let defaults = UserDefaults.standard
-        if resolution == nil, let saved = defaults.string(forKey: "Resolution.\(model.rawValue)"), model.resolutions.contains(saved) {
+        if resolution == nil, let saved = defaults.string(forKey: "Resolution.\(model.rawValue)"), model.accepts(saved) {
             resolution = saved
         }
         if !arguments.contains("--turbo") { turbo = defaults.bool(forKey: "Turbo.\(model.rawValue)") }
@@ -180,8 +180,8 @@ guard let limit = Int(limitText ?? (display ? "0" : "100000")),
     exit(2)
 }
 
-if maximumColors != nil && (setup.model != .quadra700 || resolution != "1024x768") {
-    print("--thousands and --millions require --machine quadra700 --resolution 1024x768.")
+if maximumColors != nil && (setup.model != .quadra700 || !(DAFB.Monitor(resolution: resolution ?? "")?.isExtension ?? false)) {
+    print("--thousands and --millions require --machine quadra700 with an extension --resolution (800x600, 1024x768, 1152x864 or another size that is not a stock monitor's).")
     exit(2)
 }
 
@@ -286,14 +286,16 @@ if let lastDisk {
 
 if setup.model == .quadra700 {
     // Reject unsupported features before opening either the ROM or a disk image.
-    guard resolution == nil || resolution == "640x480" || resolution == "1024x768" else {
-        print("Quadra --resolution requires 640x480 (default) or 1024x768 (experimental ROM extension).")
+    guard resolution == nil || DAFB.Monitor(resolution: resolution!) != nil else {
+        print("Quadra --resolution requires a stock monitor size (512x384, 640x480, 640x870, 832x624, 1152x870) or any size up to 1152x870 with width and height multiples of \(DAFB.Monitor.granularity), at least 512x342 (experimental ROM extension).")
         exit(2)
     }
     do {
         var machine = try setup.quadra()
-        if resolution == "1024x768" {
-            print("Experimental 1024x768: in-memory ROM patch, 4 MB VRAM; black & white, 4, 16, 256 colors and \(maximumColors == .thousands ? "thousands" : "millions"). The other direct-color depth is not advertised. Not a stock Quadra monitor mode.")
+        if let monitor = DAFB.Monitor(resolution: resolution ?? ""), monitor.isExtension {
+            print("Experimental \(monitor.resolution): in-memory ROM patch, 4 MB VRAM; black & white, 4, 16, 256 colors and \(maximumColors == .thousands ? "thousands" : "millions"). The other direct-color depth is not advertised. Not a stock Quadra monitor mode.")
+        } else if let monitor = DAFB.Monitor(resolution: resolution ?? ""), monitor != .hiRes640x480 {
+            print("\(monitor.name), \(monitor.resolution): a monitor the Quadra's ROM recognises by its sense lines.")
         }
         if let diskPath {
             do {

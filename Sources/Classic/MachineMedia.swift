@@ -86,7 +86,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         ])
         speedItem.target = self
         speedItem.state = UserDefaults.standard.bool(forKey: "ShowSpeed") ? .on : .off
-        let sizes = ["512x342", "640x480", "800x600", "1024x768"].map { size -> NSMenuItem in
+        let sizes = ["512x342", "512x384", "640x480", "640x870", "800x600", "832x624", "1024x768", "1152x864", "1152x870"].map { size -> NSMenuItem in
             let entry = item(size, #selector(chooseResolution(_:)))
             entry.representedObject = size
             return entry
@@ -276,7 +276,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         guard model != setup.model else { return }
         guard let rom = model.rememberedROM ?? choose("Choose a \(model.name) ROM", "A \(model.name) ROM image, \(model.romSize / 1024) KiB. It is remembered for the next time.") else { return }
         let savedSize = UserDefaults.standard.string(forKey: "Resolution.\(model.rawValue)")
-        let new = MachineSetup(model: model, rom: rom, resolution: savedSize.flatMap { model.resolutions.contains($0) ? $0 : nil },
+        let new = MachineSetup(model: model, rom: rom, resolution: savedSize.flatMap { model.accepts($0) ? $0 : nil },
                                maximumColors: setup.maximumColors,
                                cpuUpgrade: model.cpuUpgrade != nil && UserDefaults.standard.bool(forKey: "CPUUpgrade.\(model.rawValue)"))
         let machine: any MachineEngine

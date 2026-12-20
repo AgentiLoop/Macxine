@@ -52,15 +52,55 @@ import Foundation
 
 @Test func quadra700ExperimentalMonitorSense() throws {
     var bus = try Quadra700Bus(rom: [UInt8](repeating: 0, count: Quadra700Bus.romSize))
+    // The 13-inch RGB (code 6) grounds sense line 0 and nothing else; a line the Mac drives
+    // low (it writes a 0 for it) reads low too, and nothing is joined to anything.
     for drive: UInt32 in 0...7 {
         try bus.writeLong(drive, at: 0xF980_001C)
-        #expect(try bus.longRead(at: 0xF980_001C) == 1)
+        #expect(try bus.longRead(at: 0xF980_001C) == (~drive & 7) | 1)
     }
     bus.video.monitor = .rgb1024x768
-    // The ROM extension reuses color two-page sense 0, inverted.
+    // The ROM extension reuses color two-page sense 0: every line grounded, whatever is written.
     for drive: UInt32 in 0...7 {
         try bus.writeLong(drive, at: 0xF980_001C)
         #expect(try bus.longRead(at: 0xF980_001C) == 7)
+    }
+}
+
+/// The sense lines as the ROM reads them (a set bit is a low line): the standard code with
+/// nothing driven, then Apple's extended protocol, which drives each line low in turn
+/// (writing 3, 5 and 6) and reads the other two.
+@Test(arguments: [
+    (DAFB.Monitor.hiRes640x480, [1, 5, 3, 1]),         // code 6: line 0 to ground
+    (DAFB.Monitor.rgb512x384, [5, 5, 7, 5]),           // code 2
+    (DAFB.Monitor.portrait640x870, [6, 6, 6, 7]),      // code 1
+    (DAFB.Monitor.rgb1152x870, [7, 7, 7, 7]),          // code 0
+    (DAFB.Monitor.rgb832x624, [0, 5, 2, 5]),           // code 7, lines 0 and 2 joined
+])
+func quadra700MonitorSenseWiring(monitor: DAFB.Monitor, reads: [UInt32]) throws {
+    var bus = try Quadra700Bus(rom: [UInt8](repeating: 0, count: Quadra700Bus.romSize))
+    bus.video.monitor = monitor
+    var seen: [UInt32] = []
+    for write: UInt32 in [7, 3, 5, 6] {
+        try bus.writeLong(write, at: 0xF980_001C)
+        seen.append(try bus.longRead(at: 0xF980_001C))
+    }
+    #expect(seen == reads, "\(monitor.name)")
+}
+
+@Test func quadra700ScreenSizesNameTheirMonitors() {
+    #expect(DAFB.Monitor(resolution: "640x480") == .hiRes640x480)
+    #expect(DAFB.Monitor(resolution: "832x624") == .rgb832x624)
+    #expect(DAFB.Monitor(resolution: "1152x870") == .rgb1152x870)
+    #expect(DAFB.Monitor(resolution: "512x384") == .rgb512x384 && DAFB.Monitor(resolution: "640x870") == .portrait640x870)
+    // Anything else is the two-page monitor cut down, if its sResource can hold it.
+    #expect(DAFB.Monitor(resolution: "1024x768") == .rgb1024x768)
+    #expect(DAFB.Monitor(resolution: "800x600") == .extended(width: 800, height: 600))
+    #expect(DAFB.Monitor(resolution: "1152x864")?.isExtension == true)
+    for refused in ["1280x1024", "1160x768", "1024x770", "500x400", "512x342", "800x600x1", "x600", "abc", "", "1024"] {
+        #expect(DAFB.Monitor(resolution: refused) == nil, "\(refused)")
+    }
+    for size in ["512x384", "640x480", "832x624", "1024x768", "1152x864"] {
+        #expect(DAFB.Monitor(resolution: size)?.resolution == size)
     }
 }
 
