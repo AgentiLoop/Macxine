@@ -3,12 +3,12 @@ import Testing
 @testable import MacClassicCore
 @testable import Classic
 
-/// The 68060 upgrade: a 75 MHz MC68060 at 1.5 times a 68040's work per clock runs 112
-/// instructions to each VIA tick, 4.48 times the stock 25, in the same emulated time.
+/// The 68060 upgrade: a 50 MHz MC68060 at 1.5 times a 68040's work per clock runs 75
+/// instructions to each VIA tick, 3 times the stock 25, in the same emulated time.
 @Test func mc68060RunsItsInstructionsInTheStockProcessorsTime() throws {
     let processor = Quadra700.Processor.mc68060
-    #expect(processor.clockHz == 75_000_000 && processor.efficiency == 1.5)
-    #expect(processor.instructionsPerVIATick == 112)
+    #expect(processor.clockHz == 50_000_000 && processor.efficiency == 1.5)
+    #expect(processor.instructionsPerVIATick == 75 && !processor.overflowsTimeDBRA)
     let rom = [UInt8](repeating: 0, count: Quadra700Bus.romSize)
     var stock = try Quadra700(rom: rom)
     var fast = try Quadra700(rom: rom, processor: .mc68060)
@@ -20,20 +20,20 @@ import Testing
     let units: UInt64 = 25 * 2_000
     try stock.advance(units: units)
     try fast.advance(units: units)
-    #expect(fast.executedInstructions == 112 * 2_000)
+    #expect(fast.executedInstructions == 75 * 2_000)
     #expect(fast.elapsedUnits == units)
     #expect(fast.bus.via1 == stock.bus.via1 && fast.bus.easc == stock.bus.easc)
     // One instruction at a time and in batches agree, VIA ticks included.
     var stepped = try Quadra700(rom: rom, processor: .mc68060)
     var batched = stepped
-    let instructions = 112 * 300 + 7
+    let instructions = 75 * 300 + 7
     for _ in 0..<instructions { try stepped.step() }
-    for slice in [1, 111, 112, 113, instructions - 337] { try batched.run(instructions: slice) }
+    for slice in [1, 74, 75, 76, instructions - 226] { try batched.run(instructions: slice) }
     #expect(stepped.bus.via1 == batched.bus.via1 && stepped.cpu == batched.cpu)
     #expect(stepped.executedInstructions == UInt64(instructions))
     // SCSI Manager's clock query reports the 68060's own clock.
     fast.attachHardDisk(try SCSIDisk(image: [UInt8](repeating: 0, count: 512)), id: 0)
-    #expect(fast.hardDisk(id: 0)?.configuredCPUClockHz == 75_000_000)
+    #expect(fast.hardDisk(id: 0)?.configuredCPUClockHz == 50_000_000)
 }
 
 /// Machine > 68060 Upgrade asks, then rebuilds the Quadra with the MC68060, taking the
@@ -73,9 +73,9 @@ import Testing
     #expect(display.validateMenuItem(item) && item.state == .off)
 
     display.toggle68060()
-    #expect(asked == ["Fit the 68060 upgrade (75 MHz MC68060) and restart the Macintosh?"])
+    #expect(asked == ["Fit the 68060 upgrade (50 MHz MC68060) and restart the Macintosh?"])
     #expect(display.setup.mc68060 && !display.setup.cpuUpgrade)
-    #expect(display.window.title.hasPrefix("Quadra 700 + 68060 75 MHz"))
+    #expect(display.window.title.hasPrefix("Quadra 700 + 68060 50 MHz"))
     #expect(display.validateMenuItem(item) && item.state == .on)
     #expect(defaults.bool(forKey: "MC68060.quadra700"))
     #expect(display.engine.stopAndWait())
@@ -94,10 +94,9 @@ import Testing
     #expect(!classic.validateMenuItem(classic.mc68060Item))
 }
 
-/// Opt-in: MACCLASSIC_QUADRA_ROM and MACCLASSIC_QUADRA_DISK. The ROM's DBRA calibration
-/// overflows its 16-bit count on the 68060, which stores $FFFF instead of 0 in TimeDBRA,
-/// with `run` and with `step`; the stock 68040 keeps the ROM's own count.
-@Test func mc68060TimeDBRAHoldsTheLargestCount() throws {
+/// Opt-in: MACCLASSIC_QUADRA_ROM and MACCLASSIC_QUADRA_DISK. At 50 MHz the 68060's DBRA
+/// calibration fits the ROM's 16-bit count: three times the stock 68040's, with `run` and `step`.
+@Test func mc68060TimeDBRAFitsTheROMsCount() throws {
     let env = ProcessInfo.processInfo.environment
     guard let romPath = env["MACCLASSIC_QUADRA_ROM"], let diskPath = env["MACCLASSIC_QUADRA_DISK"] else { return }
     let rom = Array(try Data(contentsOf: URL(fileURLWithPath: romPath)))
@@ -110,8 +109,10 @@ import Testing
         if stepping { for _ in 0..<instructions { try machine.step() } } else { try machine.run(instructions: instructions) }
         return try machine.bus.readWord(at: 0x0D00)
     }
-    #expect(try timeDBRA(.mc68060, stepping: false) == 0xFFFF)
-    #expect(try timeDBRA(.mc68060, stepping: true) == 0xFFFF)
     let stock = try timeDBRA(.mc68040, stepping: false, stock: 400_000_000)
     #expect(stock > 19_000 && stock < 20_000)
+    for stepping in [false, true] {
+        let fast = try timeDBRA(.mc68060, stepping: stepping, stock: 400_000_000)
+        #expect(fast > 3 * stock - 200 && fast < 3 * stock + 200 && fast != 0xFFFF, "stepping \(stepping): \(fast)")
+    }
 }

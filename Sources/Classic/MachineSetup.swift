@@ -131,7 +131,7 @@ struct MachineSetup {
     var maximumColors = Quadra700.MaximumColors.millions
     /// The model's `cpuUpgrade` is fitted.
     var cpuUpgrade = false
-    /// The Quadra has the emulator's 68060 upgrade, a 75 MHz MC68060, instead (`--68060`).
+    /// The Quadra has the emulator's 68060 upgrade, a 50 MHz MC68060, instead (`--68060`).
     var mc68060 = false
     /// Run the Quadra's 68040 with compiled blocks (`--jit`).
     var jit = false

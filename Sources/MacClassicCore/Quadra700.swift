@@ -29,23 +29,25 @@ public struct Quadra700 {
     /// clock keep their own rates.
     /// - A Sonnet QuadDoubler is an MC68040 at 50 MHz: efficiency 1, twice the stock speed.
     /// - The 68060 upgrade, an emulator option (no 68060 card was made for the Quadra 700),
-    ///   is an MC68060 at 75 MHz, the fastest MC68060 Motorola sold. Its efficiency is 1.5:
+    ///   is an MC68060 at 50 MHz, Motorola's first and most common speed. Its efficiency is 1.5:
     ///   Motorola rated a 68060 at three times the performance of a 68040 at half its clock
-    ///   ("Porting software from an MC68040 to an MC68060" gives "up to 3 times"). 75 MHz
-    ///   times 1.5 is 4.5 times the stock speed, 112 instructions to each VIA tick (4.48x).
+    ///   ("Porting software from an MC68040 to an MC68060" gives "up to 3 times"). 50 MHz
+    ///   times 1.5 is exactly 3 times the stock speed, 75 instructions to each VIA tick, so
+    ///   frame and tick budgets scale without rounding and the ROM's TimeDBRA calibration
+    ///   (about 58,600) stays inside its 16-bit count.
     public enum Processor: Sendable {
         case mc68040, quadDoubler, mc68060
-        public var clockHz: UInt32 { [25_000_000, 50_000_000, 75_000_000][index] }
+        public var clockHz: UInt32 { [25_000_000, 50_000_000, 50_000_000][index] }
         /// Instructions per clock compared with an MC68040.
         public var efficiency: Double { [1, 1, 1.5][index] }
         /// Instructions run to each VIA E clock tick: 25 for the stock 68040.
-        public var instructionsPerVIATick: Int { [25, 50, 112][index] }
+        public var instructionsPerVIATick: Int { [25, 50, 75][index] }
         private var index: Int { self == .mc68040 ? 0 : self == .quadDoubler ? 1 : 2 }
         /// The ROM times its software delays by counting a 16-bit DBRA loop for one interval of
         /// the VIA timer (TimeDBRA, $0D00): 781 loops per stock instruction per VIA tick, 19,528
         /// on the stock 68040 and 39,087 on the QuadDoubler. Past 83 instructions a tick the
-        /// count wraps to 0 and the ADB driver's timeouts never end, so the 68060 stores
-        /// $FFFF instead (`EventPollRoutines`), and delay loops run about a quarter short.
+        /// count wraps to 0 and the ADB driver's timeouts never end, so a processor that fast
+        /// stores $FFFF instead (`EventPollRoutines`). The 50 MHz 68060 (75) stays under it.
         public var overflowsTimeDBRA: Bool { instructionsPerVIATick > 83 }
         /// This processor's instructions in the time the stock processor runs `instructions`.
         public func scaled(_ instructions: UInt64) -> UInt64 {

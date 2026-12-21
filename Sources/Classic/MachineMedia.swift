@@ -274,10 +274,10 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         }
         let unsaved = stopped == nil && !(drives.disksClean && !drives.floppyHeld.contains(true))
         let upgrade = new.model.cpuUpgrade?.short ?? ""
-        let question = mc68060.map { "\($0 ? "Fit the 68060 upgrade (75 MHz MC68060)" : "Take out the 68060 upgrade") and restart the Macintosh?" } ?? jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
+        let question = mc68060.map { "\($0 ? "Fit the 68060 upgrade (50 MHz MC68060)" : "Take out the 68060 upgrade") and restart the Macintosh?" } ?? jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
             ?? (cpuUpgrade == nil ? "Use \(url.lastPathComponent) and restart the Macintosh?"
                 : "\(new.cpuUpgrade ? "Fit" : "Take out") the \(upgrade) and restart the Macintosh?")
-        let reason = mc68060 != nil ? "The processor is changed with the Macintosh switched off. The 68060 runs 4.5 times the stock 68040's instructions: three times the clock, at 1.5 times the work per clock. It is an emulator option; no 68060 card was made for the Quadra 700."
+        let reason = mc68060 != nil ? "The processor is changed with the Macintosh switched off. The 68060 runs 3 times the stock 68040's instructions: twice the clock, at 1.5 times the work per clock. It is an emulator option; no 68060 card was made for the Quadra 700."
             : jit != nil ? "The JIT compiler translates 68040 code into Apple silicon code from power-on. It is experimental."
             : cpuUpgrade == nil ? "The ROM is read when the Macintosh is switched on."
             : "The processor is changed with the Macintosh switched off."
