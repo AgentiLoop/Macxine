@@ -64,7 +64,9 @@ class MetalScreenView: NSView, MTKViewDelegate {
             let canvas = ScanoutCanvas(frame: bounds, device: device)
             canvas.colorPixelFormat = .bgra8Unorm
             canvas.isPaused = true
-            canvas.enableSetNeedsDisplay = true
+            canvas.enableSetNeedsDisplay = false
+            canvas.preferredFramesPerSecond = 60
+            (canvas.layer as? CAMetalLayer)?.displaySyncEnabled = true
             canvas.autoResizeDrawable = true
             canvas.autoresizingMask = [.width, .height]
             canvas.delegate = self
@@ -79,17 +81,15 @@ class MetalScreenView: NSView, MTKViewDelegate {
     required init?(coder: NSCoder) { nil }
 
     func present(_ frame: PackedFramebuffer) {
-        guard snapshot != frame else {
-            if pending { canvas?.needsDisplay = true }
-            return
-        }
+        guard snapshot != frame else { return }
         snapshot = frame
         if frame.width > 0 && frame.height > 0 {
             guestSize = NSSize(width: frame.width, height: frame.height)
         }
         pending = true
         if let canvas {
-            canvas.needsDisplay = true
+            // Keep only the latest snapshot until MetalKit's next display tick.
+            canvas.isPaused = false
         } else {
             fallbackImage = cpuImage(frame)
             needsDisplay = true
@@ -99,22 +99,22 @@ class MetalScreenView: NSView, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         pending = true
-        view.needsDisplay = true
+        view.isPaused = false
     }
 
     func draw(in view: MTKView) {
-        guard let renderer, let snapshot, let drawable = view.currentDrawable,
-              let command = renderer.queue.makeCommandBuffer() else { return }
-        guard renderer.encode(snapshot, into: drawable.texture, command: command) else {
-            // Retry even if this was the final guest frame and no more ticks arrive.
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) { [weak self] in
-                self?.canvas?.needsDisplay = true
-            }
+        guard pending, let snapshot else {
+            view.isPaused = true
             return
         }
+        guard let renderer, let drawable = view.currentDrawable,
+              let command = renderer.queue.makeCommandBuffer() else { return }
+        // Leave the clock running on failure, including for the final guest frame.
+        guard renderer.encode(snapshot, into: drawable.texture, command: command) else { return }
         pending = false
         command.present(drawable)
         command.commit()
+        view.isPaused = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
