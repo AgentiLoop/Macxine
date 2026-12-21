@@ -203,6 +203,32 @@ public struct DAFB: Equatable, Sendable {
         }
     }
 
+    /// Big-endian word and long accesses in one step. The caller checks that all of the
+    /// bytes lie inside VRAM (`offset >= 0 && offset + size <= vramCapacity`).
+    @inline(__always) public func readVRAMWord(_ offset: Int) -> UInt16 {
+        vram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt16.self) }.bigEndian
+    }
+    @inline(__always) public func readVRAMLong(_ offset: Int) -> UInt32 {
+        vram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }.bigEndian
+    }
+    @inline(__always) public mutating func writeVRAMWord(_ value: UInt16, at offset: Int) {
+        vram.withUnsafeMutableBytes { $0.storeBytes(of: value.bigEndian, toByteOffset: offset, as: UInt16.self) }
+        markWritten(offset, size: 2)
+    }
+    @inline(__always) public mutating func writeVRAMLong(_ value: UInt32, at offset: Int) {
+        vram.withUnsafeMutableBytes { $0.storeBytes(of: value.bigEndian, toByteOffset: offset, as: UInt32.self) }
+        markWritten(offset, size: 4)
+    }
+    /// An access can straddle two 1 KB blocks; both are marked.
+    @inline(__always) private mutating func markWritten(_ offset: Int, size: Int) {
+        vramWrites &+= 1
+        let writes = vramWrites
+        blockWrites.withUnsafeMutableBufferPointer {
+            $0[offset >> 10] = writes
+            $0[(offset + size - 1) >> 10] = writes
+        }
+    }
+
     // MARK: Registers (offset relative to $F9800000, 0–$3FF)
 
     public mutating func read(_ offset: Int) -> UInt8 {

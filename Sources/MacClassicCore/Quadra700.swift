@@ -565,6 +565,14 @@ public struct Quadra700Bus: M68KBus {
         mcu.contiguous && (!overlayEnabled || address >= UInt32(Self.romSize)) && address <= UInt32(Self.ramSize - size)
     }
 
+    /// The VRAM offset of a `size`-byte access that lies wholly inside VRAM. Word and long
+    /// accesses there skip the byte-by-byte decode; anything else takes the general path.
+    @inline(__always) private func vramOffset(_ address: UInt32, size: Int) -> Int? {
+        guard address >= DAFB.vramBase else { return nil }
+        let offset = Int(address - DAFB.vramBase)
+        return offset <= video.vramCapacity - size ? offset : nil
+    }
+
     public mutating func readByte(at address: UInt32) throws -> UInt8 {
         if isPlainRAM(address, size: 1) { return ram.withUnsafeBufferPointer { $0[Int(address)] } }
         if (0x4000_0000..<0x5000_0000).contains(address) {
@@ -606,6 +614,7 @@ public struct Quadra700Bus: M68KBus {
         if isPlainRAM(address, size: 2) {
             return ram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: Int(address), as: UInt16.self) }.bigEndian
         }
+        if let offset = vramOffset(address, size: 2) { return video.readVRAMWord(offset) }
         if (0x4000_0000..<0x5000_0000).contains(address), address & 0xFFFFF <= 0xFFFFE {
             overlayEnabled = false
             let i = Int(address & 0xFFFFF)
@@ -623,6 +632,7 @@ public struct Quadra700Bus: M68KBus {
         if isPlainRAM(address, size: 4) {
             return ram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: Int(address), as: UInt32.self) }.bigEndian
         }
+        if let offset = vramOffset(address, size: 4) { return video.readVRAMLong(offset) }
         if (0x4000_0000..<0x5000_0000).contains(address), address & 0xFFFFF <= 0xFFFFC {
             overlayEnabled = false
             let i = Int(address & 0xFFFFF)
@@ -638,6 +648,7 @@ public struct Quadra700Bus: M68KBus {
             ram.withUnsafeMutableBytes { $0.storeBytes(of: value.bigEndian, toByteOffset: Int(address), as: UInt16.self) }
             return
         }
+        if let offset = vramOffset(address, size: 2) { return video.writeVRAMWord(value, at: offset) }
         if Self.ioRange.contains(address) && address & 0x3_FFFF < 0x4000 && address < 0x5100_0000 {
             return try writeByte(UInt8(truncatingIfNeeded: value), at: address)
         }
@@ -650,6 +661,7 @@ public struct Quadra700Bus: M68KBus {
             ram.withUnsafeMutableBytes { $0.storeBytes(of: value.bigEndian, toByteOffset: Int(address), as: UInt32.self) }
             return
         }
+        if let offset = vramOffset(address, size: 4) { return video.writeVRAMLong(value, at: offset) }
         try writeWord(UInt16(value >> 16), at: address)
         try writeWord(UInt16(truncatingIfNeeded: value), at: address &+ 2)
     }
