@@ -87,7 +87,7 @@ extension Quadra700: MediaMachine {
     public func hardDisk(id: Int) -> SCSIDisk? { bus.scsi.targets[id] }
     public mutating func attachHardDisk(_ disk: SCSIDisk, id: Int) {
         var disk = disk
-        disk.configuredCPUClockHz = 25_000_000 * UInt32(processor.speedMultiplier)
+        disk.configuredCPUClockHz = processor.clockHz
         bus.scsi.attach(disk, id: id)
     }
     public mutating func detachHardDisk(id: Int) -> SCSIDisk? { bus.scsi.detach(id: id) }

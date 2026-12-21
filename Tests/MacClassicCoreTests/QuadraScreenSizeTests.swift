@@ -25,7 +25,7 @@ private func setDepth(_ depth: Int, on machine: inout Quadra700) throws {
     try runToGuestEventCall(&machine)
     let stack = machine.cpu[address: 7]
     let code = stack - 64
-    let before = machine.cpu
+    let before = machine.cpu.asMC68040!
     try withUnsafeMutablePointer(to: &machine.bus) { base in
         var memory = MC68040TranslatingBus(base: base, cpu: before, supervisor: true)
         try memory.writeWord(0xFFFF, at: stack - 2)
@@ -43,7 +43,7 @@ private func setDepth(_ depth: Int, on machine: inout Quadra700) throws {
         try machine.step()
         if machine.cpu.programCounter == code + 6 { break }
     }
-    machine.cpu = before
+    machine.cpu = QuadraCPU(before)
 }
 
 private final class Failures: @unchecked Sendable {

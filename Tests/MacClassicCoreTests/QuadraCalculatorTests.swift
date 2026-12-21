@@ -52,7 +52,7 @@ private func setGuestDepth(_ depth: Int, on machine: inout Quadra700) throws {
     try runToGuestEventCall(&machine)
     let stack = machine.cpu[address: 7]
     let code = stack - 64
-    let before = machine.cpu
+    let before = machine.cpu.asMC68040!
     try withUnsafeMutablePointer(to: &machine.bus) { base in
         var memory = MC68040TranslatingBus(base: base, cpu: before, supervisor: true)
         try memory.writeWord(0xFFFF, at: stack - 2)
@@ -73,7 +73,7 @@ private func setGuestDepth(_ depth: Int, on machine: inout Quadra700) throws {
     guard machine.cpu.programCounter == code + 6, machine.bus.video.bitsPerPixel == depth else {
         throw CalculatorError(description: "SetDepth(\(depth)) left the screen at \(machine.bus.video.bitsPerPixel) bits")
     }
-    machine.cpu = before
+    machine.cpu = QuadraCPU(before)
 }
 
 /// Opens Calculator from the Apple menu and uses it with the mouse and the keypad; returns

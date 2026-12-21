@@ -121,7 +121,7 @@ private func classicSerialSession(_ machine: inout MacintoshClassic) throws -> S
 /// The same three calls on the Quadra, made for the guest at one of its event calls.
 private func quadraSerialSession(_ machine: inout Quadra700) throws -> SerialSession {
     try runToGuestEventCall(&machine)
-    let before = machine.cpu
+    let before = machine.cpu.asMC68040!
     let base = (machine.cpu[address: 7] - 512) & ~3
     let name = base + 80, buffer = base + 96, code = base + 128
     var bytes = parameterBlock(name: name, buffer: buffer)
@@ -154,13 +154,13 @@ private func quadraSerialSession(_ machine: inout Quadra700) throws -> SerialSes
     session.open = results[0]
     session.write = results[1]
     session.close = results[2]
-    let cpu = machine.cpu
+    let cpu = machine.cpu.asMC68040!
     try withUnsafeMutablePointer(to: &machine.bus) { pointer in
         var memory = MC68040TranslatingBus(base: pointer, cpu: cpu, supervisor: true)
         session.reference = Int16(bitPattern: try memory.readWord(at: base + 24))
         session.written = try memory.longRead(at: base + 40)
     }
-    machine.cpu = before
+    machine.cpu = QuadraCPU(before)
     return session
 }
 

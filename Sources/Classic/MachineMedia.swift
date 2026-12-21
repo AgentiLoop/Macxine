@@ -51,6 +51,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         turboItem.state = engine.isTurbo ? .on : .off
         upgradeItem.target = self
         jitItem.target = self
+        mc68060Item.target = self
         func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
             let menu = NSMenu(title: title)
             items.forEach(menu.addItem)
@@ -84,6 +85,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
             item("Restart Macintosh", #selector(restartMachine), "r"),
             turboItem,
             upgradeItem,
+            mc68060Item,
             jitItem,
         ])
         speedItem.target = self
@@ -118,6 +120,9 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
             menuItem.title = setup.model.cpuUpgrade?.name ?? "CPU Upgrade"
             menuItem.state = setup.cpuUpgrade ? .on : .off
             return setup.model.cpuUpgrade != nil
+        case #selector(toggle68060):
+            menuItem.state = setup.mc68060 ? .on : .off
+            return setup.model == .quadra700
         case #selector(toggleJIT):
             menuItem.state = setup.jit ? .on : .off
             return MachineModel.supportsJIT(setup.model)
@@ -244,16 +249,22 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         if setup.model.cpuUpgrade != nil { changeROM(to: setup.rom, cpuUpgrade: !setup.cpuUpgrade) }
     }
 
+    /// The 68060 takes the QuadDoubler's place in the socket, and back out for the 68040.
+    @objc func toggle68060() {
+        if setup.model == .quadra700 { changeROM(to: setup.rom, mc68060: !setup.mc68060) }
+    }
+
     /// The 68040's code is run interpreted or compiled from power-on, so switching restarts.
     @objc func toggleJIT() {
         if MachineModel.supportsJIT(setup.model) { changeROM(to: setup.rom, jit: !setup.jit) }
     }
 
-    func changeROM(to url: URL, resolution: String? = nil, cpuUpgrade: Bool? = nil, jit: Bool? = nil) {
+    func changeROM(to url: URL, resolution: String? = nil, cpuUpgrade: Bool? = nil, jit: Bool? = nil, mc68060: Bool? = nil) {
         var new = setup
         new.rom = url
         if let resolution { new.resolution = resolution }
-        if let cpuUpgrade { new.cpuUpgrade = cpuUpgrade }
+        if let cpuUpgrade { new.cpuUpgrade = cpuUpgrade; if cpuUpgrade { new.mc68060 = false } }
+        if let mc68060 { new.mc68060 = mc68060; if mc68060 { new.cpuUpgrade = false } }
         if let jit { new.jit = jit }
         let machine: any MachineEngine
         // A file that is no ROM for this machine is refused before anything stops.
@@ -263,10 +274,11 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         }
         let unsaved = stopped == nil && !(drives.disksClean && !drives.floppyHeld.contains(true))
         let upgrade = new.model.cpuUpgrade?.short ?? ""
-        let question = jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
+        let question = mc68060.map { "\($0 ? "Fit the 68060 upgrade (75 MHz MC68060)" : "Take out the 68060 upgrade") and restart the Macintosh?" } ?? jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
             ?? (cpuUpgrade == nil ? "Use \(url.lastPathComponent) and restart the Macintosh?"
                 : "\(new.cpuUpgrade ? "Fit" : "Take out") the \(upgrade) and restart the Macintosh?")
-        let reason = jit != nil ? "The JIT compiler translates 68040 code into Apple silicon code from power-on. It is experimental."
+        let reason = mc68060 != nil ? "The processor is changed with the Macintosh switched off. The 68060 runs 4.5 times the stock 68040's instructions: three times the clock, at 1.5 times the work per clock. It is an emulator option; no 68060 card was made for the Quadra 700."
+            : jit != nil ? "The JIT compiler translates 68040 code into Apple silicon code from power-on. It is experimental."
             : cpuUpgrade == nil ? "The ROM is read when the Macintosh is switched on."
             : "The processor is changed with the Macintosh switched off."
         guard confirm(question,
@@ -279,7 +291,9 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         machine.takeMedia(from: engine.media)
         install(machine, setup: new)
         new.model.remember(rom: url)
-        if let jit {
+        if let mc68060 {
+            log.write("68060 upgrade \(mc68060 ? "fitted" : "taken out"). Macintosh restarted.")
+        } else if let jit {
             log.write("68040 JIT compiler \(jit ? "on" : "off"). Macintosh restarted.")
         } else if let cpuUpgrade {
             log.write("\(upgrade) \(cpuUpgrade ? "fitted" : "taken out"). Macintosh restarted.")
@@ -298,6 +312,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         let new = MachineSetup(model: model, rom: rom, resolution: savedSize.flatMap { model.accepts($0) ? $0 : nil },
                                maximumColors: setup.maximumColors,
                                cpuUpgrade: model.cpuUpgrade != nil && UserDefaults.standard.bool(forKey: "CPUUpgrade.\(model.rawValue)"),
+                               mc68060: model == .quadra700 && UserDefaults.standard.bool(forKey: "MC68060.\(model.rawValue)"),
                                jit: MachineModel.supportsJIT(model) && UserDefaults.standard.bool(forKey: "JIT.\(model.rawValue)"))
         let machine: any MachineEngine
         do { machine = try new.engine(limit: limit, turbo: UserDefaults.standard.bool(forKey: "Turbo.\(model.rawValue)")) } catch {

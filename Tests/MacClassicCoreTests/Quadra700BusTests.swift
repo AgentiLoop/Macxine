@@ -199,7 +199,7 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
                 try runToGuestEventCall(&machine)
                 let stack = machine.cpu[address: 7]
                 let code = stack - 64
-                let before = machine.cpu
+                let before = machine.cpu.asMC68040!
                 try withUnsafeMutablePointer(to: &machine.bus) { base in
                     var memory = MC68040TranslatingBus(base: base, cpu: before, supervisor: true)
                     let handle = try memory.longRead(at: 0x08A4)
@@ -221,7 +221,7 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
                 #expect(machine.cpu.programCounter == code + 6)
                 #expect(machine.bus.video.bitsPerPixel == depth)
                 // Universal Interfaces Quickdraw.h: MainDevice at $08A4, gdRect at +34.
-                let cpu = machine.cpu
+                let cpu = machine.cpu.asMC68040!
                 try withUnsafeMutablePointer(to: &machine.bus) { base in
                     var memory = MC68040TranslatingBus(base: base, cpu: cpu, supervisor: true)
                     let handle = try memory.longRead(at: 0x08A4)
@@ -236,7 +236,7 @@ func quadra700RGBARenderMatchesFrame(pixelControl: UInt32) throws {
                     print("Guest SetDepth result: \(base.pointee.video.bitsPerPixel)bpp, result \(try memory.readWord(at: stack - 2)), PixMap \(try memory.readWord(at: pixmap + 32)), rowBytes \(try memory.readWord(at: pixmap + 4) & 0x3FFF), DAFB base \(base.pointee.video.base) stride \(base.pointee.video.rowBytes)")
                     #expect(bottom == 768 && right == 1024)
                 }
-                machine.cpu = before // Resume Finder at its event call.
+                machine.cpu = QuadraCPU(before) // Resume Finder at its event call.
                 if depth <= 8 {
                     for _ in 0..<20_000_000 { try machine.step() }
                     let frame = machine.bus.video.frame()

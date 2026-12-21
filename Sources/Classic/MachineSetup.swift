@@ -131,6 +131,8 @@ struct MachineSetup {
     var maximumColors = Quadra700.MaximumColors.millions
     /// The model's `cpuUpgrade` is fitted.
     var cpuUpgrade = false
+    /// The Quadra has the emulator's 68060 upgrade, a 75 MHz MC68060, instead (`--68060`).
+    var mc68060 = false
     /// Run the Quadra's 68040 with compiled blocks (`--jit`).
     var jit = false
 
@@ -197,7 +199,7 @@ struct MachineSetup {
     func quadra() throws -> Quadra700 {
         do {
             return try Quadra700(rom: romBytes(), monitor: DAFB.Monitor(resolution: resolution ?? model.resolutions[0]) ?? .hiRes640x480,
-                                 maximumColors: maximumColors, processor: cpuUpgrade ? .quadDoubler : .mc68040, jit: jit, idleSkip: true)
+                                 maximumColors: maximumColors, processor: mc68060 ? .mc68060 : cpuUpgrade ? .quadDoubler : .mc68040, jit: jit, idleSkip: true)
         } catch Quadra700BusError.unsupportedVideoROM {
             throw SetupError.screenNeedsOtherROM(rom, resolution ?? model.resolutions[0], model)
         }

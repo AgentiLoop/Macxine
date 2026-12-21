@@ -51,10 +51,10 @@ extension Quadra700: EmulatedMachine {
     static var unitsPerSlice: UInt64 { 20_000 }
     static var audioSampleRate: Double { Double(EASC.sampleRate) }
     static var audioChannels: Int { 2 }
-    var elapsedUnits: UInt64 { executedInstructions / UInt64(processor.speedMultiplier) }
+    var elapsedUnits: UInt64 { processor.stock(executedInstructions) }
     var programCounter: UInt32 { cpu.programCounter }
     var isPoweredDown: Bool { bus.powerOffRequested || (cpu.isStopped && cpu.statusRegister & 0x0700 == 0x0700) }
-    mutating func advance(units: UInt64) throws { try run(instructions: Int(units) * processor.speedMultiplier) }
+    mutating func advance(units: UInt64) throws { try run(instructions: Int(processor.scaled(units))) }
     mutating func drainAudio() -> [Float] { bus.easc.drainSpeakerAudio() }
     func framebuffer() -> PackedFramebuffer { PackedFramebuffer(bus.video) }
     func capture(into pool: FramePool) -> PackedFramebuffer? { pool.capture(bus.video) }

@@ -13,7 +13,7 @@ public struct Quadra700 {
     public static let instructionsPerSecond = instructionsPerVIATick * 783_360
     /// A 60 Hz frame.
     public static let instructionsPerFrame = UInt64(instructionsPerSecond / 60)
-    public var cpu = MC68040()
+    public var cpu: QuadraCPU
     public var bus: Quadra700Bus
     public private(set) var executedInstructions: UInt64 = 0
 
@@ -21,14 +21,40 @@ public struct Quadra700 {
         case thousands, millions
     }
 
-    /// The processor in the socket. A Sonnet QuadDoubler is an MC68040 clocked at 50 MHz
-    /// on the logic board's 25 MHz bus. With no cycle counts to go by it is modelled as
-    /// twice the instructions in the same emulated time, memory and device accesses
-    /// included, so it is the upper bound of what the card gave. The VIAs, video, sound
-    /// and the clock keep their own rates.
+    /// The processor in the socket. With no cycle counts to go by, a processor's speed is
+    /// how many instructions it runs in the same emulated time: its clock over the stock
+    /// 25 MHz, times its efficiency, the instructions it completes per clock compared with
+    /// an MC68040. Memory and device accesses are included, so this is the upper bound of
+    /// what a card on the logic board's 25 MHz bus gave. The VIAs, video, sound and the
+    /// clock keep their own rates.
+    /// - A Sonnet QuadDoubler is an MC68040 at 50 MHz: efficiency 1, twice the stock speed.
+    /// - The 68060 upgrade, an emulator option (no 68060 card was made for the Quadra 700),
+    ///   is an MC68060 at 75 MHz, the fastest MC68060 Motorola sold. Its efficiency is 1.5:
+    ///   Motorola rated a 68060 at three times the performance of a 68040 at half its clock
+    ///   ("Porting software from an MC68040 to an MC68060" gives "up to 3 times"). 75 MHz
+    ///   times 1.5 is 4.5 times the stock speed, 112 instructions to each VIA tick (4.48x).
     public enum Processor: Sendable {
-        case mc68040, quadDoubler
-        public var speedMultiplier: Int { self == .quadDoubler ? 2 : 1 }
+        case mc68040, quadDoubler, mc68060
+        public var clockHz: UInt32 { [25_000_000, 50_000_000, 75_000_000][index] }
+        /// Instructions per clock compared with an MC68040.
+        public var efficiency: Double { [1, 1, 1.5][index] }
+        /// Instructions run to each VIA E clock tick: 25 for the stock 68040.
+        public var instructionsPerVIATick: Int { [25, 50, 112][index] }
+        private var index: Int { self == .mc68040 ? 0 : self == .quadDoubler ? 1 : 2 }
+        /// The ROM times its software delays by counting a 16-bit DBRA loop for one interval of
+        /// the VIA timer (TimeDBRA, $0D00): 781 loops per stock instruction per VIA tick, 19,528
+        /// on the stock 68040 and 39,087 on the QuadDoubler. Past 83 instructions a tick the
+        /// count wraps to 0 and the ADB driver's timeouts never end, so the 68060 stores
+        /// $FFFF instead (`EventPollRoutines`), and delay loops run about a quarter short.
+        public var overflowsTimeDBRA: Bool { instructionsPerVIATick > 83 }
+        /// This processor's instructions in the time the stock processor runs `instructions`.
+        public func scaled(_ instructions: UInt64) -> UInt64 {
+            instructions * UInt64(instructionsPerVIATick) / UInt64(Quadra700.instructionsPerVIATick)
+        }
+        /// The stock processor's instructions in the time this one runs `instructions`.
+        public func stock(_ instructions: UInt64) -> UInt64 {
+            instructions * UInt64(Quadra700.instructionsPerVIATick) / UInt64(instructionsPerVIATick)
+        }
     }
     public let processor: Processor
     /// Compiled blocks for `MC68040.run`, or nil to interpret every instruction. Present
@@ -64,10 +90,11 @@ public struct Quadra700 {
         bus.hasFloppyDrive = floppy
         bus.video.monitor = monitor
         self.processor = processor
+        cpu = QuadraCPU(processor)
         blocks = jit ? MC68040BlockCache() : nil
         self.idleSkip = idleSkip
-        tickInstructions = UInt64(Self.instructionsPerVIATick * processor.speedMultiplier)
-        frameInstructions = Self.instructionsPerFrame * UInt64(processor.speedMultiplier)
+        tickInstructions = UInt64(processor.instructionsPerVIATick)
+        frameInstructions = processor.scaled(Self.instructionsPerFrame)
         // A crash of the guest is the guest's to report: an unassigned opcode and an
         // instruction at an odd address take their exceptions, as on the hardware, and
         // the system shows its error alert. They do not halt the emulator.
@@ -168,6 +195,11 @@ public struct Quadra700 {
     /// Executes one instruction (or idles while stopped), advances the devices and presents
     /// the highest pending autovector level: SCC 4, VIA2 2, VIA1 1 (MAME field_interrupts).
     public mutating func step() throws {
+        // As `EventPollRoutines` does for `run`.
+        if processor.overflowsTimeDBRA && cpu.programCounter == EventPollRoutines.calibrationNot
+            && cpu[data: 0] & 0xFFFF == 0xFFFF {
+            cpu[data: 0] &= 0xFFFF_0000
+        }
         try cpu.step(memory: &bus)
         executedInstructions &+= 1
         if executedInstructions % tickInstructions == 0 { bus.tickVIAs() }
@@ -183,7 +215,8 @@ public struct Quadra700 {
     public mutating func run(instructions: Int) throws {
         var remaining = instructions
         let perTick = tickInstructions
-        let routines = EventPollRoutines(watch: eventPolls, enabled: idleSkip)
+        let routines = EventPollRoutines(watch: eventPolls, enabled: idleSkip,
+                                         saturatesTimeDBRA: processor.overflowsTimeDBRA)
         while remaining > 0 {
             if eventPolls.polled {
                 eventPolls.polled = false
@@ -249,7 +282,7 @@ public struct Quadra700 {
     /// guest time goes on to the end of the frame without the processor running.
     private mutating func skipIdleTime() throws {
         let running = executedInstructions &- skippedInstructions
-        tightPolls = running &- lastPoll < 30_000 * UInt64(processor.speedMultiplier) ? tightPolls + 1 : 0
+        tightPolls = running &- lastPoll < processor.scaled(30_000) ? tightPolls + 1 : 0
         lastPoll = running
         guard tightPolls >= 4, !bus.adb.hasPendingInput else { return }
         let end = executedInstructions &+ (frameInstructions - executedInstructions % frameInstructions)
@@ -276,9 +309,25 @@ private final class EventPollWatch {
 private struct EventPollRoutines: M68KHostRoutines {
     let watch: EventPollWatch
     let enabled: Bool
-    func claims(_ opcode: UInt16) -> Bool { enabled && (opcode == 0xA970 || opcode == 0xA971 || opcode == 0xA860) }
+    /// See `Quadra700.Processor.overflowsTimeDBRA`.
+    let saturatesTimeDBRA: Bool
+    /// The ROM's timing calibration (at $40800800): a DBRA loop counts down from $FFFF until a
+    /// VIA timer interrupt stops it, then `NOT.W D0` here makes the loops done per interval and
+    /// the next instruction stores that in TimeDBRA, TimeSCCDB or TimeSCSIDB.
+    static let calibrationNot = 0x4080_084E as UInt32
+    func claims(_ opcode: UInt16) -> Bool {
+        (enabled && (opcode == 0xA970 || opcode == 0xA971 || opcode == 0xA860)) || (saturatesTimeDBRA && opcode == 0x4640)
+    }
     func run<Memory: M68KBus>(_ cpu: inout MC68040, opcode: UInt16, memory: inout Memory,
                               limit: Int, executed: inout Int) throws -> Bool {
+        if opcode == 0x4640 {
+            // The count ran out before the interrupt: D0.W is $FFFF, which NOT.W would make 0.
+            // Store the most the 16-bit count can hold instead, $FFFF.
+            if cpu.programCounter == Self.calibrationNot && cpu[data: 0] & 0xFFFF == 0xFFFF {
+                cpu[data: 0] &= 0xFFFF_0000
+            }
+            return false
+        }
         watch.polled = true
         return false
     }

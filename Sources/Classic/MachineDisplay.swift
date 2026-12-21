@@ -252,6 +252,8 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Named after the model's processor upgrade and checked while it is fitted.
     let upgradeItem = NSMenuItem(title: "CPU Upgrade", action: #selector(toggleCPUUpgrade), keyEquivalent: "")
     /// Runs the Quadra's 68040 with compiled blocks; checked while it does.
+    /// Fits the emulator's 75 MHz MC68060 in the Quadra; checked while it is fitted.
+    let mc68060Item = NSMenuItem(title: "68060 Upgrade (75 MHz)", action: #selector(toggle68060), keyEquivalent: "")
     let jitItem = NSMenuItem(title: "68040 JIT Compiler", action: #selector(toggleJIT), keyEquivalent: "")
     let discMenu = NSMenu(title: "Insert CD-ROM Disc")
     /// Names the ROM in use, at the top of Machine > ROM.
@@ -409,7 +411,7 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// The short name of the processor upgrade, while it is fitted.
-    var upgradeName: String? { setup.cpuUpgrade ? setup.model.cpuUpgrade?.short : nil }
+    var upgradeName: String? { setup.mc68060 ? "68060 75 MHz" : setup.cpuUpgrade ? setup.model.cpuUpgrade?.short : nil }
 
     /// Names the disks in the drives, like the other emulators' windows; no counters.
     func updateTitle() {
@@ -418,6 +420,7 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
         defaults.set(setup.resolution ?? setup.model.resolutions[0], forKey: "Resolution.\(model)")
         defaults.set(engine.isTurbo, forKey: "Turbo.\(model)")
         defaults.set(setup.cpuUpgrade, forKey: "CPUUpgrade.\(model)")
+        defaults.set(setup.mc68060, forKey: "MC68060.\(model)")
         defaults.set(setup.jit, forKey: "JIT.\(model)")
         defaults.set(media.second?.path, forKey: "SecondDisk.\(model)")
         for drive in media.floppies.indices {

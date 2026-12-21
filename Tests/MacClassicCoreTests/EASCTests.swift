@@ -7,7 +7,7 @@ import Testing
 /// application-level point at which a test may temporarily borrow the CPU.
 func runToGuestEventCall(_ machine: inout Quadra700) throws {
     for _ in 0..<50_000_000 {
-        let cpu = machine.cpu
+        let cpu = machine.cpu.asMC68040!
         let opcode = try withUnsafeMutablePointer(to: &machine.bus) { base in
             var memory = MC68040TranslatingBus(base: base, cpu: cpu, supervisor: true)
             return try memory.readWord(at: cpu.programCounter)
@@ -131,7 +131,7 @@ func runToGuestEventCall(_ machine: inout Quadra700) throws {
     #expect(startup.suffix(44_100).allSatisfy { abs($0) < 0.0001 })
     try runToGuestEventCall(&machine)
     _ = machine.bus.easc.drainSpeakerAudio()
-    let before = machine.cpu
+    let before = machine.cpu.asMC68040!
     let stack = before[address: 7], code = stack - 64
     try withUnsafeMutablePointer(to: &machine.bus) { base in
         var memory = MC68040TranslatingBus(base: base, cpu: before, supervisor: true)
@@ -146,7 +146,7 @@ func runToGuestEventCall(_ machine: inout Quadra700) throws {
         try machine.step()
         if !returned && machine.cpu.programCounter == code + 2 {
             returned = true
-            machine.cpu = before
+            machine.cpu = QuadraCPU(before)
         }
         if instruction % 200_000 == 0 { audio.append(contentsOf: machine.bus.easc.drainSpeakerAudio()) }
     }
