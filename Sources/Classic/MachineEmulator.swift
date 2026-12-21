@@ -23,6 +23,8 @@ protocol EmulatedMachine: MediaMachine, SendableMetatype {
     /// The sound made since the last call, interleaved by channel.
     mutating func drainAudio() -> [Float]
     func framebuffer() -> PackedFramebuffer
+    /// The screen for display, or nil when it is unchanged since the last capture into `pool`.
+    func capture(into pool: FramePool) -> PackedFramebuffer?
     mutating func key(_ code: UInt8, down: Bool)
     mutating func mouse(dx: Int, dy: Int, down: Bool)
     /// The machine can put its pointer where the host's is (`point`), so the mouse needs no
@@ -38,6 +40,7 @@ protocol EmulatedMachine: MediaMachine, SendableMetatype {
 
 extension EmulatedMachine {
     static var hasAbsolutePointer: Bool { false }
+    func capture(into pool: FramePool) -> PackedFramebuffer? { framebuffer() }
     mutating func point(x: Int, y: Int, down: Bool) {}
 }
 
@@ -54,6 +57,7 @@ extension Quadra700: EmulatedMachine {
     mutating func advance(units: UInt64) throws { try run(instructions: Int(units) * processor.speedMultiplier) }
     mutating func drainAudio() -> [Float] { bus.easc.drainSpeakerAudio() }
     func framebuffer() -> PackedFramebuffer { PackedFramebuffer(bus.video) }
+    func capture(into pool: FramePool) -> PackedFramebuffer? { pool.capture(bus.video) }
     mutating func key(_ code: UInt8, down: Bool) { bus.adb.key(code, down: down) }
     mutating func mouse(dx: Int, dy: Int, down: Bool) {
         movePointer(dx: dx, dy: dy)
@@ -232,6 +236,8 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
     private var inputs: [EmulatorInput] = []
     private var audioChunks: [[Float]] = []
     private var video: PackedFramebuffer?
+    /// Reused frame memory; used only by the emulation thread.
+    private let framePool = FramePool()
     private var status = (instructions: UInt64(0), pc: UInt32(0))
     private var drives = DriveStatus()
     /// Set by the emulation thread when it stops; `machine` is then safe to read.
@@ -400,7 +406,10 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                     capture = now - lastTurboFrame >= 1.0 / 60
                     if capture { lastTurboFrame = now }
                 }
-                let picture = capture ? machine.framebuffer() : nil
+                // Skip the capture while the window has not taken the last frame; the change
+                // is picked up at the next frame boundary.
+                if capture { capture = lock.withLock { video == nil } }
+                let picture = capture ? machine.capture(into: framePool) : nil
                 let driveStatus = frameEnd ? DriveStatus(machine) : nil
                 lock.withLock {
                     // Bounded if the main thread stalls; ClassicAudio drops excess anyway.

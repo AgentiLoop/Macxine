@@ -130,3 +130,34 @@ private func programmedVideo(bits: Int, width: Int = 37, height: Int = 19,
         #expect(bytes == Array(repeating: [UInt8(0x33 + i), 0x22, 0x11, 255], count: 8).flatMap { $0 })
     }
 }
+
+@Test func framePoolCopiesOnlyChangesAndSkipsUnchangedScreens() {
+    var video = programmedVideo(bits: 8, width: 600, height: 40)
+    let pool = FramePool()
+    var held: [PackedFramebuffer] = []
+    let first = try? #require(pool.capture(video))
+    #expect(first == PackedFramebuffer(video))
+    #expect(pool.capture(video) == nil) // Nothing written: no new frame.
+    held.append(first!)
+    // Writes land in later buffers; each capture must match a full copy of the screen.
+    for round in 0..<12 {
+        let offset = 32 + (round * 997) % (600 * 39)
+        video.writeVRAM(UInt8(truncatingIfNeeded: round * 31 + 5), at: offset)
+        let frame = try? #require(pool.capture(video))
+        #expect(frame?.bytes == PackedFramebuffer(video).bytes, "round \(round)")
+        #expect(frame != first)
+        if round % 3 == 0 { held = [] } else if let frame { held.append(frame) }
+    }
+    // With every buffer still held elsewhere the pool waits instead of overwriting one.
+    let busy = FramePool()
+    var frames: [PackedFramebuffer] = []
+    for value in 0..<4 {
+        video.writeVRAM(UInt8(value), at: 40)
+        if let frame = busy.capture(video) { frames.append(frame) }
+    }
+    #expect(frames.count == 4)
+    video.writeVRAM(99, at: 40)
+    #expect(busy.capture(video) == nil)
+    frames.removeFirst()
+    #expect(busy.capture(video)?.bytes == PackedFramebuffer(video).bytes)
+}

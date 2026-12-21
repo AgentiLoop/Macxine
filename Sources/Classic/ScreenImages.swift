@@ -13,7 +13,8 @@ func screenImage(_ bus: MacintoshBus) -> CGImage {
 /// Saves the Classic II's 512×342 screen: one bit a pixel, a set bit black.
 func saveClassicIIScreen(_ bus: ClassicIIBus, to path: String) throws {
     let frame = bus.packedFramebuffer()
-    let pixels = (0..<(frame.width * frame.height)).map { frame.bytes[$0 / 8] & (0x80 >> ($0 & 7)) == 0 ? UInt8(255) : 0 }
+    let bytes = frame.bytes
+    let pixels = (0..<(frame.width * frame.height)).map { bytes[$0 / 8] & (0x80 >> ($0 & 7)) == 0 ? UInt8(255) : 0 }
     let image = CGImage(width: frame.width, height: frame.height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: frame.width,
                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                         provider: CGDataProvider(data: Data(pixels) as CFData)!, decode: nil, shouldInterpolate: false,

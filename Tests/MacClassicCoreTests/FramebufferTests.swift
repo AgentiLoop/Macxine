@@ -18,7 +18,8 @@ import MacClassicCore
     #expect(packed.width == 512 && packed.height == 342 && packed.rowBytes == 64)
     #expect(packed.bytes.count == 512 * 342 / 8)
     #expect(packed.palette[0] == 0xFFFFFF && packed.palette[1] == 0)
-    let decoded = (0..<pixels.count).map { packed.bytes[$0 / 8] & (0x80 >> ($0 & 7)) == 0 ? UInt8(255) : 0 }
+    let bytes = packed.bytes
+    let decoded = (0..<pixels.count).map { bytes[$0 / 8] & (0x80 >> ($0 & 7)) == 0 ? UInt8(255) : 0 }
     #expect(decoded == pixels)
     try bus.writeByte(0, at: bus.screenBase)
     #expect(packed.bytes[0] == 0x80) // Immutable across the next guest write.

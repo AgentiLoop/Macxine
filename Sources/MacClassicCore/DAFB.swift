@@ -188,9 +188,19 @@ public struct DAFB: Equatable, Sendable {
 
     // MARK: VRAM
 
+    /// Emulator bookkeeping, not hardware: the number of VRAM writes so far, and the count
+    /// at the last write into each 1 KB block, so a copy of the screen can be brought up to
+    /// date by copying only the blocks written since it was made.
+    public private(set) var vramWrites: UInt64 = 0
+    public private(set) var blockWrites = [UInt64](repeating: 0, count: extendedVRAMSize >> 10)
+
     public func readVRAM(_ offset: Int) -> UInt8 { offset >= 0 && offset < vramCapacity ? vram[offset] : 0 }
     public mutating func writeVRAM(_ value: UInt8, at offset: Int) {
-        if offset >= 0 && offset < vramCapacity { vram[offset] = value }
+        if offset >= 0 && offset < vramCapacity {
+            vram[offset] = value
+            vramWrites &+= 1
+            blockWrites[offset >> 10] = vramWrites
+        }
     }
 
     // MARK: Registers (offset relative to $F9800000, 0–$3FF)

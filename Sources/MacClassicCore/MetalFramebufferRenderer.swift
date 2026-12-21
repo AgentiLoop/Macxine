@@ -8,7 +8,6 @@ public final class MetalFramebufferRenderer {
     private let pipeline: MTLRenderPipelineState
     private final class Slot {
         let available = DispatchSemaphore(value: 1)
-        var buffer: MTLBuffer?
     }
     private let slots = [Slot(), Slot(), Slot()]
     private var nextSlot = 0
@@ -27,20 +26,14 @@ public final class MetalFramebufferRenderer {
 
     public enum RendererError: Error { case unavailable }
 
-    /// Returns false instead of blocking the emulation/UI thread if all uploads are busy.
+    /// Returns false instead of blocking the emulation/UI thread if three frames are in flight.
+    /// The GPU reads the frame's own memory, which stays alive until the command completes.
     /// The caller must commit the command buffer after a successful encode.
     public func encode(_ frame: PackedFramebuffer, into target: MTLTexture,
                        command: MTLCommandBuffer) -> Bool {
         let slot = slots[nextSlot]
         guard slot.available.wait(timeout: .now()) == .success else { return false }
-        let length = max(1, frame.bytes.count)
-        if slot.buffer == nil || slot.buffer!.length < length {
-            slot.buffer = device.makeBuffer(length: length, options: .storageModeShared)
-        }
-        guard let buffer = slot.buffer else { slot.available.signal(); return false }
-        frame.bytes.withUnsafeBytes { bytes in
-            if let base = bytes.baseAddress { buffer.contents().copyMemory(from: base, byteCount: bytes.count) }
-        }
+        guard let buffer = frame.storage.metalBuffer(device) else { slot.available.signal(); return false }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -61,13 +54,17 @@ public final class MetalFramebufferRenderer {
             encoder.setFragmentBuffer(buffer, offset: 0, index: 0)
             frame.palette.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
             let parameters = [UInt32(frame.width), UInt32(frame.height), UInt32(frame.rowBytes),
-                              UInt32(frame.bitsPerPixel), UInt32(frame.bytes.count)]
+                              UInt32(frame.bitsPerPixel), UInt32(frame.count)]
             parameters.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
         encoder.endEncoding()
         let available = slot.available
-        command.addCompletedHandler { _ in available.signal() }
+        let storage = frame.storage
+        command.addCompletedHandler { _ in
+            withExtendedLifetime(storage) {}
+            available.signal()
+        }
         nextSlot = (nextSlot + 1) % slots.count
         return true
     }

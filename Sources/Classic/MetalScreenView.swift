@@ -132,7 +132,8 @@ class MetalScreenView: NSView, MTKViewDelegate {
     private func cpuImage(_ frame: PackedFramebuffer) -> CGImage? {
         guard frame.width > 0 && frame.height > 0 else { return nil }
         var pixels = [UInt8](repeating: 255, count: frame.width * frame.height * 4)
-        func byte(_ offset: Int) -> UInt32 { offset < frame.bytes.count ? UInt32(frame.bytes[offset]) : 0 }
+        let bytes = frame.bytes
+        func byte(_ offset: Int) -> UInt32 { offset < bytes.count ? UInt32(bytes[offset]) : 0 }
         for y in 0..<frame.height {
             for x in 0..<frame.width {
                 let line = y * frame.rowBytes, bits = frame.bitsPerPixel
