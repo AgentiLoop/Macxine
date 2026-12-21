@@ -50,6 +50,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         turboItem.target = self
         turboItem.state = engine.isTurbo ? .on : .off
         upgradeItem.target = self
+        jitItem.target = self
         func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
             let menu = NSMenu(title: title)
             items.forEach(menu.addItem)
@@ -83,6 +84,7 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
             item("Restart Macintosh", #selector(restartMachine), "r"),
             turboItem,
             upgradeItem,
+            jitItem,
         ])
         speedItem.target = self
         speedItem.state = UserDefaults.standard.bool(forKey: "ShowSpeed") ? .on : .off
@@ -116,6 +118,9 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
             menuItem.title = setup.model.cpuUpgrade?.name ?? "CPU Upgrade"
             menuItem.state = setup.cpuUpgrade ? .on : .off
             return setup.model.cpuUpgrade != nil
+        case #selector(toggleJIT):
+            menuItem.state = setup.jit ? .on : .off
+            return MachineModel.supportsJIT(setup.model)
         default: return true
         }
     }
@@ -239,11 +244,17 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         if setup.model.cpuUpgrade != nil { changeROM(to: setup.rom, cpuUpgrade: !setup.cpuUpgrade) }
     }
 
-    func changeROM(to url: URL, resolution: String? = nil, cpuUpgrade: Bool? = nil) {
+    /// The 68040's code is run interpreted or compiled from power-on, so switching restarts.
+    @objc func toggleJIT() {
+        if MachineModel.supportsJIT(setup.model) { changeROM(to: setup.rom, jit: !setup.jit) }
+    }
+
+    func changeROM(to url: URL, resolution: String? = nil, cpuUpgrade: Bool? = nil, jit: Bool? = nil) {
         var new = setup
         new.rom = url
         if let resolution { new.resolution = resolution }
         if let cpuUpgrade { new.cpuUpgrade = cpuUpgrade }
+        if let jit { new.jit = jit }
         let machine: any MachineEngine
         // A file that is no ROM for this machine is refused before anything stops.
         do { machine = try new.engine(limit: limit, turbo: engine.isTurbo) } catch {
@@ -252,9 +263,11 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         }
         let unsaved = stopped == nil && !(drives.disksClean && !drives.floppyHeld.contains(true))
         let upgrade = new.model.cpuUpgrade?.short ?? ""
-        let question = cpuUpgrade == nil ? "Use \(url.lastPathComponent) and restart the Macintosh?"
-            : "\(new.cpuUpgrade ? "Fit" : "Take out") the \(upgrade) and restart the Macintosh?"
-        let reason = cpuUpgrade == nil ? "The ROM is read when the Macintosh is switched on."
+        let question = jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
+            ?? (cpuUpgrade == nil ? "Use \(url.lastPathComponent) and restart the Macintosh?"
+                : "\(new.cpuUpgrade ? "Fit" : "Take out") the \(upgrade) and restart the Macintosh?")
+        let reason = jit != nil ? "The JIT compiler translates 68040 code into Apple silicon code from power-on. It is experimental."
+            : cpuUpgrade == nil ? "The ROM is read when the Macintosh is switched on."
             : "The processor is changed with the Macintosh switched off."
         guard confirm(question,
                       "\(reason) The disks stay in their drives.\(unsaved ? " Mac OS has not shut down: changes it has not written to its disks will be lost." : "")",
@@ -266,7 +279,9 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         machine.takeMedia(from: engine.media)
         install(machine, setup: new)
         new.model.remember(rom: url)
-        if let cpuUpgrade {
+        if let jit {
+            log.write("68040 JIT compiler \(jit ? "on" : "off"). Macintosh restarted.")
+        } else if let cpuUpgrade {
             log.write("\(upgrade) \(cpuUpgrade ? "fitted" : "taken out"). Macintosh restarted.")
         } else {
             log.write("ROM changed: \(setup.romDescription), \(url.path). Macintosh restarted.")
@@ -282,7 +297,8 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         let savedSize = UserDefaults.standard.string(forKey: "Resolution.\(model.rawValue)")
         let new = MachineSetup(model: model, rom: rom, resolution: savedSize.flatMap { model.accepts($0) ? $0 : nil },
                                maximumColors: setup.maximumColors,
-                               cpuUpgrade: model.cpuUpgrade != nil && UserDefaults.standard.bool(forKey: "CPUUpgrade.\(model.rawValue)"))
+                               cpuUpgrade: model.cpuUpgrade != nil && UserDefaults.standard.bool(forKey: "CPUUpgrade.\(model.rawValue)"),
+                               jit: MachineModel.supportsJIT(model) && UserDefaults.standard.bool(forKey: "JIT.\(model.rawValue)"))
         let machine: any MachineEngine
         do { machine = try new.engine(limit: limit, turbo: UserDefaults.standard.bool(forKey: "Turbo.\(model.rawValue)")) } catch {
             return alert("The \(model.name) cannot start from \(rom.lastPathComponent)", error.localizedDescription)

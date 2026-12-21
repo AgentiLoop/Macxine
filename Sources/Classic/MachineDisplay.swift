@@ -251,6 +251,8 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let speedItem = NSMenuItem(title: "Show Speed", action: #selector(toggleSpeed), keyEquivalent: "")
     /// Named after the model's processor upgrade and checked while it is fitted.
     let upgradeItem = NSMenuItem(title: "CPU Upgrade", action: #selector(toggleCPUUpgrade), keyEquivalent: "")
+    /// Runs the Quadra's 68040 with compiled blocks; checked while it does.
+    let jitItem = NSMenuItem(title: "68040 JIT Compiler", action: #selector(toggleJIT), keyEquivalent: "")
     let discMenu = NSMenu(title: "Insert CD-ROM Disc")
     /// Names the ROM in use, at the top of Machine > ROM.
     let romItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -416,6 +418,7 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
         defaults.set(setup.resolution ?? setup.model.resolutions[0], forKey: "Resolution.\(model)")
         defaults.set(engine.isTurbo, forKey: "Turbo.\(model)")
         defaults.set(setup.cpuUpgrade, forKey: "CPUUpgrade.\(model)")
+        defaults.set(setup.jit, forKey: "JIT.\(model)")
         defaults.set(media.second?.path, forKey: "SecondDisk.\(model)")
         for drive in media.floppies.indices {
             defaults.set(media.floppies[drive]?.path, forKey: "Floppy\(drive).\(model)")
@@ -428,6 +431,7 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         parts.append("CD: " + (media.cd ?? "empty"))
         if engine.isTurbo { parts.append("Turbo") }
+        if setup.jit { parts.append("JIT") }
         if let stopped { parts.append(Self.summary(of: stopped)) }
         if imageView.isCaptured { parts.append("Esc releases the mouse") }
         window.title = parts.joined(separator: "   ")

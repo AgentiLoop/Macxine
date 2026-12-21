@@ -165,6 +165,7 @@ let setup: MachineSetup = MainActor.assumeIsolated {
         }
         if !arguments.contains("--turbo") { turbo = defaults.bool(forKey: "Turbo.\(model.rawValue)") }
         if !cpuUpgrade { cpuUpgrade = model.cpuUpgrade != nil && defaults.bool(forKey: "CPUUpgrade.\(model.rawValue)") }
+        if !jit { jit = MachineModel.supportsJIT(model) && defaults.bool(forKey: "JIT.\(model.rawValue)") }
         func rememberedPath(_ key: String) -> String? {
             guard let path = defaults.string(forKey: "\(key).\(model.rawValue)"),
                   FileManager.default.fileExists(atPath: path) else { return nil }

@@ -112,6 +112,17 @@ struct StartupDisk {
 
 /// What is fixed when a Macintosh is switched on: which machine it is, its ROM, its
 /// screen and its processor. Changing any of them means building the machine again.
+extension MachineModel {
+    /// The 68040 JIT compiles to arm64: the Quadra 700 on Apple silicon only.
+    static func supportsJIT(_ model: MachineModel) -> Bool {
+        #if arch(arm64)
+        model == .quadra700
+        #else
+        false
+        #endif
+    }
+}
+
 struct MachineSetup {
     var model: MachineModel
     var rom: URL
