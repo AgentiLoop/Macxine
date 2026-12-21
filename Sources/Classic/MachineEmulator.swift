@@ -342,6 +342,8 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
         var unitOrigin = machine.elapsedUnits
         var reason = "stopped"
         var wasTurbo = false
+        var mouseDown = false
+        var mousePacingUntil = 0.0
         var lastTurboFrame = 0.0
         do {
             while true {
@@ -351,6 +353,23 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                     return (inputs, turbo)
                 }
                 guard let state else { break }
+                let now = ProcessInfo.processInfo.systemUptime
+                for input in state.inputs {
+                    switch input {
+                    case .mouse(_, _, let down), .point(_, _, let down):
+                        if down != mouseDown {
+                            mouseDown = down
+                            mousePacingUntil = now + 1
+                        }
+                    case .release:
+                        if mouseDown { mousePacingUntil = now + 1 }
+                        mouseDown = false
+                    case .media:
+                        mouseDown = false
+                        mousePacingUntil = 0
+                    case .key: break
+                    }
+                }
                 if handle(state.inputs) {
                     // A restart moves the machine's own count back to zero.
                     let now = DriveStatus(machine)
@@ -358,13 +377,15 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                     unitOrigin = machine.elapsedUnits
                     clockOrigin = ProcessInfo.processInfo.systemUptime
                 }
-                let now = ProcessInfo.processInfo.systemUptime
-                if state.turbo || wasTurbo {
-                    // Unpaced: restart the pacing clock here, for when turbo ends.
+                // Guest ticks accelerate in Turbo. Pace while the button is held and
+                // for a second after release so a host double-click is not two late clicks.
+                let unpaced = state.turbo && !mouseDown && now >= mousePacingUntil
+                if unpaced || wasTurbo {
+                    // Restart the pacing clock whenever unpaced execution ends.
                     unitOrigin = machine.elapsedUnits
                     clockOrigin = now
-                    wasTurbo = state.turbo
                 }
+                wasTurbo = unpaced
                 let position = machine.elapsedUnits
                 var target = unitOrigin + UInt64(max(0, now - clockOrigin) * rate)
                 // Do not accumulate unbounded catch-up work after a host pause or debugger stop.
@@ -378,7 +399,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                 // Run whole slices only. Once caught up, sleep until the next slice is due
                 // instead of executing the little that has just become due.
                 let count = min(Machine.unitsPerSlice, frame - position % frame)
-                if !state.turbo && position + count > target {
+                if !unpaced && position + count > target {
                     Thread.sleep(forTimeInterval: min(0.002, Double(position + count - target) / rate))
                     continue
                 }
