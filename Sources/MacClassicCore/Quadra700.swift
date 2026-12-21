@@ -264,15 +264,15 @@ public struct Quadra700 {
         func put(_ value: Int, _ address: UInt32) {
             try? bus.writeWord(UInt16(truncatingIfNeeded: value), at: address)
         }
+        // Before video and the cursor are initialized, low memory belongs to the ROM's
+        // startup tests, not the cursor driver. Host motion must not write into it.
+        guard !bus.overlayEnabled, bus.video.displayEnabled else { return }
         var v = v, h = h
         guard v != word(0x82C) || h != word(0x82E) else { return }
-        // CrsrPin: the rectangle the cursor is kept in, top, left, bottom, right. Empty
-        // before the system has set it up.
-        if let top = word(0x834), let left = word(0x836), let bottom = word(0x838), let right = word(0x83A),
-           bottom > top, right > left {
-            v = max(top, min(bottom - 1, v))
-            h = max(left, min(right - 1, h))
-        }
+        guard let top = word(0x834), let left = word(0x836), let bottom = word(0x838), let right = word(0x83A),
+              bottom > top, right > left else { return }
+        v = max(top, min(bottom - 1, v))
+        h = max(left, min(right - 1, h))
         put(v, 0x828); put(h, 0x82A)
         put(v, 0x82C); put(h, 0x82E)
         // CrsrNew set equal to CrsrCouple tells the cursor task there is a new position.
