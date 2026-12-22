@@ -66,7 +66,7 @@ class MetalScreenView: NSView, MTKViewDelegate {
             canvas.isPaused = true
             canvas.enableSetNeedsDisplay = false
             canvas.preferredFramesPerSecond = 60
-            (canvas.layer as? CAMetalLayer)?.displaySyncEnabled = true
+            (canvas.layer as? CAMetalLayer)?.displaySyncEnabled = false
             canvas.autoResizeDrawable = true
             canvas.autoresizingMask = [.width, .height]
             canvas.delegate = self
@@ -88,8 +88,9 @@ class MetalScreenView: NSView, MTKViewDelegate {
         }
         pending = true
         if let canvas {
-            // Keep only the latest snapshot until MetalKit's next display tick.
+            // Submit immediately; the timer is only a retry path if resources are busy.
             canvas.isPaused = false
+            canvas.draw()
         } else {
             fallbackImage = cpuImage(frame)
             needsDisplay = true
@@ -109,7 +110,7 @@ class MetalScreenView: NSView, MTKViewDelegate {
         }
         guard let renderer, let drawable = view.currentDrawable,
               let command = renderer.queue.makeCommandBuffer() else { return }
-        // Leave the clock running on failure, including for the final guest frame.
+        // Retry on the clock only when a drawable or upload buffer is unavailable.
         guard renderer.encode(snapshot, into: drawable.texture, command: command) else { return }
         pending = false
         command.present(drawable)
