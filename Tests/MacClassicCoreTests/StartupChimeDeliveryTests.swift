@@ -9,6 +9,8 @@ private final class ChimeRecording: @unchecked Sendable {
     private var samples: [Float] = []
     private var rate = 48000.0
 
+    func clear() { lock.withLock { samples.removeAll(keepingCapacity: true) } }
+
     func append(_ buffer: AVAudioPCMBuffer) {
         guard let data = buffer.floatChannelData else { return }
         lock.withLock {
@@ -60,11 +62,21 @@ private func chimeTap(_ recording: ChimeRecording) -> AVAudioNodeTapBlock {
     }
     try audio.start()
     engine.start()
+    for boot in 0..<2 {
+    if boot > 0 {
+        recording.clear()
+        engine.apply(.reset)
+    }
+    var resets = 0
     let start = ProcessInfo.processInfo.systemUptime
     var frames = 0, soundingFrames = 0
     var last = start, longest = 0.0
     while ProcessInfo.processInfo.systemUptime - start < 10 {
         let output = engine.collect()
+        if output.resetAudio {
+            resets += 1
+            audio.guestDidReset()
+        }
         let now = ProcessInfo.processInfo.systemUptime
         for chunk in output.audio {
             audio.enqueue(chunk)
@@ -82,6 +94,8 @@ private func chimeTap(_ recording: ChimeRecording) -> AVAudioNodeTapBlock {
     let gap = try #require(recording.longestGap, "The actual ROM chime never reached playback")
     print("Actual ROM chime longest playback gap: \(gap * 1000) ms")
     #expect(gap < 0.010)
+    #expect(resets > 0, "ROM RESET and the menu reset must reach the audio player")
+    }
 }
 
 @MainActor @Test func startupChimePlaysContinuouslyWhenGuestIsFiveTimesSlower() async throws {
@@ -94,6 +108,15 @@ private func chimeTap(_ recording: ChimeRecording) -> AVAudioNodeTapBlock {
         audio.engine.mainMixerNode.removeTap(onBus: 0)
     }
     try audio.start()
+    for boot in 0..<3 {
+    if boot > 0 {
+        // Leave old samples queued and callbacks in flight when rebooting.
+        audio.enqueue([Float](repeating: 0.1, count: 24_000))
+        audio.guestDidReset()
+        #expect(audio.queuedBuffers == 0)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        recording.clear()
+    }
     for chunk in 0..<24 {
         let samples = (0..<400).flatMap { i -> [Float] in
             let sample = Float(0.1 * sin(Double(chunk * 400 + i) * 2 * .pi * 440 / 24000))
@@ -107,4 +130,6 @@ private func chimeTap(_ recording: ChimeRecording) -> AVAudioNodeTapBlock {
     try await Task.sleep(nanoseconds: 750_000_000)
     let gap = try #require(recording.longestGap)
     #expect(gap < 0.010)
+    #expect(audio.queuedBuffers >= 0, "Stale callbacks must not decrement the new generation")
+    }
 }
