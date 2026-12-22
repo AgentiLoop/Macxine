@@ -1,74 +1,78 @@
+import Foundation
 import Testing
 import MacClassicCore
 @testable import Classic
 
-private func batchFrame(_ value: UInt8, width: Int = 8, color: UInt32 = 0xFFFFFF) -> PackedFramebuffer {
-    var palette = [UInt32](repeating: 0, count: 256)
-    palette[0] = color
-    return PackedFramebuffer(width: width, height: 1, rowBytes: width, bitsPerPixel: 8,
-                             bytes: [UInt8](repeating: value, count: width), palette: palette)
+private final class PublicationGate: @unchecked Sendable {
+    let entered = DispatchSemaphore(value: 0)
+    let proceed = DispatchSemaphore(value: 0)
 }
 
-@Test func frameBatchCoalescesProgressiveRedrawAndFlushesFinalFrame() {
-    var batch = FrameBatch()
-    let initial = batchFrame(0)
-    batch.submit(initial, at: 0)
-    #expect(batch.take(at: 0) == initial)
-    batch.submit(batchFrame(1), at: 0.010)
-    #expect(batch.take(at: 0.020) == nil)
-    let final = batchFrame(2)
-    batch.submit(final, at: 0.027)
-    #expect(batch.take(at: 0.045) == nil)
-    #expect(batch.take(at: 0.061) == final)
-    #expect(batch.take(at: 1) == nil)
-}
-
-@Test func frameBatchContinuousUpdatesHaveBoundedDelay() {
-    var batch = FrameBatch()
-    batch.submit(batchFrame(0), at: 0)
-    _ = batch.take(at: 0)
-    for i in 1...5 {
-        let time = Double(i) * 0.01
-        batch.submit(batchFrame(UInt8(i)), at: time)
-        #expect(batch.take(at: time) == nil)
+private struct PublishingMachine: EmulatedMachine {
+    static let displayName = "Immediate frame test \(UUID().uuidString)"
+    static let unitsPerSecond = 1000.0
+    static let unitsPerFrame: UInt64 = 1
+    static let unitsPerSlice: UInt64 = 1
+    static let audioSampleRate = 22050.0
+    static let audioChannels = 1
+    let gate: PublicationGate
+    var parameterRAM = [UInt8](repeating: 0, count: 256)
+    var elapsedUnits: UInt64 = 0
+    var executedInstructions: UInt64 { elapsedUnits }
+    var programCounter: UInt32 { 0 }
+    var isPoweredDown: Bool { false }
+    var registerLines: [String] { [] }
+    var floppyDrives = [FloppyPort]()
+    var hasFloppyDrive: Bool { false }
+    var cdromDrive: SCSICDROM?
+    func hardDisk(id: Int) -> SCSIDisk? { nil }
+    mutating func attachHardDisk(_ disk: SCSIDisk, id: Int) {}
+    mutating func detachHardDisk(id: Int) -> SCSIDisk? { nil }
+    mutating func reset() throws { elapsedUnits = 0 }
+    mutating func advance(units: UInt64) throws {
+        gate.entered.signal()
+        _ = gate.proceed.wait(timeout: .now() + 5)
+        elapsedUnits += units
     }
-    let latest = batchFrame(6)
-    batch.submit(latest, at: 0.061)
-    #expect(batch.take(at: 0.061) == latest)
-}
-
-@Test func frameBatchDuplicatesDoNotPostponeQuietDeadline() {
-    var batch = FrameBatch()
-    batch.submit(batchFrame(0), at: 0)
-    _ = batch.take(at: 0)
-    let changed = batchFrame(1)
-    batch.submit(changed, at: 0.01)
-    batch.submit(batchFrame(1), at: 0.03)
-    #expect(batch.take(at: 0.044) == changed)
-}
-
-@Test func frameBatchModePaletteBlankingAndResetAreImmediate() {
-    var batch = FrameBatch()
-    batch.submit(batchFrame(0), at: 0)
-    _ = batch.take(at: 0)
-    for frame in [batchFrame(1, width: 16), batchFrame(1, width: 16, color: 0xFF0000),
-                  PackedFramebuffer(DAFB())] {
-        batch.submit(frame, at: 0.001)
-        #expect(batch.take(at: 0.001) == frame)
+    mutating func drainAudio() -> [Float] { [] }
+    func framebuffer() -> PackedFramebuffer {
+        PackedFramebuffer(width: 8, height: 1, rowBytes: 1, bitsPerPixel: 1,
+                          bytes: [UInt8(truncatingIfNeeded: elapsedUnits)],
+                          palette: [UInt32](repeating: 0, count: 256))
     }
-    batch = FrameBatch()
-    let reboot = batchFrame(2)
-    batch.submit(reboot, at: 0.002)
-    #expect(batch.take(at: 0.002) == reboot)
+    mutating func key(_ code: UInt8, down: Bool) {}
+    mutating func mouse(dx: Int, dy: Int, down: Bool) {}
+    mutating func releaseInput() {}
+    func saveScreen(to path: String) throws {}
 }
 
-@Test func frameBatchPreservesSnapshotWhileGuestWritesContinue() throws {
-    var video = DAFB()
-    let pool = FramePool()
-    let initial = try #require(pool.capture(video))
-    var batch = FrameBatch()
-    batch.submit(initial, at: 0)
-    video.writeVRAM(123, at: 0)
-    #expect(batch.take(at: 0) == initial)
-    #expect(initial == PackedFramebuffer(DAFB()))
+@Test func framesPublishBeforeNextGuestSliceWithoutBatching() throws {
+    let gate = PublicationGate()
+    let engine = MachineEmulator(machine: PublishingMachine(gate: gate), limit: nil, turbo: false)
+    defer {
+        gate.proceed.signal()
+        _ = engine.stopAndWait()
+        UserDefaults.standard.removeObject(forKey: "PRAM.\(PublishingMachine.displayName)")
+    }
+    engine.start()
+    try #require(gate.entered.wait(timeout: .now() + 5) == .success)
+    var retained: PackedFramebuffer?
+    for expected: UInt8 in 1...3 {
+        gate.proceed.signal()
+        try #require(gate.entered.wait(timeout: .now() + 5) == .success)
+        // The worker is blocked in its next slice: publication must already be done,
+        // without relying on host scheduling or a wall-clock latency assertion.
+        let output = engine.collect()
+        #expect(output.video?.bytes == [expected])
+        #expect(engine.collect().video == nil)
+        if retained == nil { retained = output.video }
+    }
+    #expect(retained?.bytes == [1])
+
+    // With no collection between captures, only the newest frame is delivered.
+    for _ in 0..<3 {
+        gate.proceed.signal()
+        try #require(gate.entered.wait(timeout: .now() + 5) == .success)
+    }
+    #expect(engine.collect().video?.bytes == [6])
 }
