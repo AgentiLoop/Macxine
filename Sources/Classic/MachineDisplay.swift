@@ -311,7 +311,8 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.engine = engine
         self.setup = setup
         self.limit = limit
-        audio = ClassicAudio(sampleRate: engine.audioSampleRate, channels: UInt32(engine.audioChannels))
+        audio = ClassicAudio(sampleRate: engine.audioSampleRate, channels: UInt32(engine.audioChannels),
+                             bufferStartup: setup.model == .quadra700)
         log = StatusLog(name: engine.machineName.replacingOccurrences(of: " ", with: ""))
         self.snapshot = snapshot
         self.media = media
@@ -344,12 +345,13 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// to the new one or closed.
     func install(_ new: any MachineEngine, setup: MachineSetup) {
         imageView.releaseInput()
+        audio.stop()
+        audio = ClassicAudio(sampleRate: new.audioSampleRate, channels: UInt32(new.audioChannels),
+                             bufferStartup: setup.model == .quadra700)
         if new.machineName != engine.machineName {
-            audio.stop()
-            audio = ClassicAudio(sampleRate: new.audioSampleRate, channels: UInt32(new.audioChannels))
             log = StatusLog(name: new.machineName.replacingOccurrences(of: " ", with: ""))
-            startAudio()
         }
+        startAudio()
         engine = new
         self.setup = setup
         connectEngine()
