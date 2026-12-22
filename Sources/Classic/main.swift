@@ -181,7 +181,8 @@ let setup: MachineSetup = MainActor.assumeIsolated {
         }
     }
     return MachineSetup(model: model, rom: rom, resolution: resolution, maximumColors: maximumColors ?? .millions,
-                        cpuUpgrade: cpuUpgrade, mc68060: mc68060, jit: jit)
+                        cpuUpgrade: cpuUpgrade, mc68060: mc68060, jit: jit,
+                        ramMegabytes: display ? model.rememberedRAMMegabytes : nil)
 }
 
 guard let limit = Int(limitText ?? (display ? "0" : "100000")),
