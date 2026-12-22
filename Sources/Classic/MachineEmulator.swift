@@ -13,6 +13,7 @@ protocol EmulatedMachine: MediaMachine, SendableMetatype {
     static var audioSampleRate: Double { get }
     static var audioChannels: Int { get }
     var elapsedUnits: UInt64 { get }
+    var audioResetGeneration: UInt64 { get }
     var executedInstructions: UInt64 { get }
     var programCounter: UInt32 { get }
     /// The CPU has stopped with every interrupt masked, as Shut Down leaves it.
@@ -39,12 +40,14 @@ protocol EmulatedMachine: MediaMachine, SendableMetatype {
 }
 
 extension EmulatedMachine {
+    var audioResetGeneration: UInt64 { 0 }
     static var hasAbsolutePointer: Bool { false }
     func capture(into pool: FramePool) -> PackedFramebuffer? { framebuffer() }
     mutating func point(x: Int, y: Int, down: Bool) {}
 }
 
 extension Quadra700: EmulatedMachine {
+    var audioResetGeneration: UInt64 { bus.audioResetGeneration }
     static var displayName: String { "Quadra 700" }
     static var unitsPerSecond: Double { Double(instructionsPerSecond) }
     static var unitsPerFrame: UInt64 { instructionsPerFrame }
@@ -187,6 +190,8 @@ struct EmulatorOutput {
     var drives: DriveStatus
     /// Non-nil once execution has stopped.
     var reason: String?
+    /// Discard old playback before enqueuing this output's post-reset samples.
+    var resetAudio = false
 }
 
 /// A running machine as the window sees it, whichever machine it is.
@@ -235,6 +240,8 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
     private let worker = DispatchGroup()
     private var inputs: [EmulatorInput] = []
     private var audioChunks: [[Float]] = []
+    private var audioResetGeneration: UInt64
+    private var resetAudio = false
     private var video: PackedFramebuffer?
     /// Reused frame memory; used only by the emulation thread.
     private let framePool = FramePool()
@@ -246,6 +253,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
 
     init(machine: Machine, limit: UInt64?, turbo: Bool) {
         self.machine = machine
+        audioResetGeneration = machine.audioResetGeneration
         self.limit = limit
         self.turbo = turbo
         if let saved = UserDefaults.standard.data(forKey: "PRAM.\(Machine.displayName)"), saved.count == 256 {
@@ -298,6 +306,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
         } else {
             lock.unlock()
             machine.apply(command)
+            synchronizeAudioReset()
             let now = DriveStatus(machine)
             lock.withLock { drives = now }
         }
@@ -313,9 +322,20 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
 
     func collect() -> EmulatorOutput {
         lock.withLock {
-            defer { audioChunks.removeAll(keepingCapacity: true); video = nil }
+            defer { audioChunks.removeAll(keepingCapacity: true); video = nil; resetAudio = false }
             return EmulatorOutput(audio: audioChunks, video: video, instructions: status.instructions, pc: status.pc,
-                                  drives: drives, reason: finishReason)
+                                  drives: drives, reason: finishReason, resetAudio: resetAudio)
+        }
+    }
+
+    /// Called only by the machine's owner, before publishing new audio.
+    private func synchronizeAudioReset() {
+        let generation = machine.audioResetGeneration
+        guard generation != audioResetGeneration else { return }
+        audioResetGeneration = generation
+        lock.withLock {
+            audioChunks.removeAll(keepingCapacity: true)
+            resetAudio = true
         }
     }
 
@@ -330,6 +350,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
             case .release: machine.releaseInput()
             case .media(let command):
                 machine.apply(command)
+                synchronizeAudioReset()
                 changed = true
             }
         }
@@ -406,6 +427,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                 recent.append(machine.programCounter)
                 if recent.count > 24 { recent.removeFirst() }
                 try machine.advance(units: count)
+                synchronizeAudioReset()
                 if machine.isPoweredDown {
                     let disks = machine.hardDisks
                     if disks.allSatisfy({ $0.canEject }) {
@@ -443,6 +465,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
             reason = "halted: \(error)"
         }
         let audio = machine.drainAudio()
+        let finalAudioGeneration = machine.audioResetGeneration
         // Keep ownership until final state is published. Commands arriving during
         // scanout or PRAM saving must also be handled before exposing an idle machine.
         while true {
@@ -456,7 +479,7 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
             UserDefaults.standard.set(Data(machine.parameterRAM), forKey: "PRAM.\(Machine.displayName)")
             let finished = lock.withLock {
                 guard inputs.isEmpty else { return false }
-                if !audio.isEmpty { audioChunks.append(audio) }
+                if !audio.isEmpty && finalAudioGeneration == machine.audioResetGeneration { audioChunks.append(audio) }
                 video = picture
                 status = (machine.executedInstructions, machine.programCounter)
                 drives = driveStatus
