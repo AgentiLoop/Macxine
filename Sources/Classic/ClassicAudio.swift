@@ -11,6 +11,7 @@ final class ClassicAudio {
     /// keep up with (or runs ahead of) real time.
     private let stretch: AVAudioUnitTimePitch?
     private var queued = 0
+    private var queuedFrames = 0
     private var generation = 0
     private var connected = false
     /// Between `start` and `stop`: the engine should be running, whatever the output does.
@@ -69,6 +70,7 @@ final class ClassicAudio {
         generation += 1
         player.stop()
         queued = 0
+        queuedFrames = 0
         try run()
     }
 
@@ -96,8 +98,10 @@ final class ClassicAudio {
         // `queued` counts buffers until they have played, so at the start it also holds the
         // output device's latency. A full queue sheds silence to keep latency down, never
         // sound: dropping a chunk of the startup chime is heard as a click.
-        let limit = stretch == nil ? 8 : 32
-        if queued >= limit && (queued >= limit * 3 || !samples.contains { abs($0) > 0.0005 }) {
+        let duration = Double(queuedFrames) / format.sampleRate
+        let full = stretch == nil ? duration >= 8.0 / 60 : queued >= 32
+        let overflow = stretch == nil ? duration >= 24.0 / 60 : queued >= 96
+        if full && (overflow || !samples.contains { abs($0) > 0.0005 }) {
             return
         }
         let channels = Int(format.channelCount)
@@ -111,6 +115,7 @@ final class ClassicAudio {
             }
         }
         queued += 1
+        queuedFrames += frames
         let current = generation
         // Downstream time stretching can delay playback callbacks long after the source
         // is consumed. Count available input instead so that latency does not drop audio.
@@ -118,10 +123,14 @@ final class ClassicAudio {
             Task { @MainActor [weak self] in
                 guard let self, self.generation == current else { return }
                 self.queued -= 1
+                self.queuedFrames -= frames
             }
         }
-        // The time stretcher needs more source lookahead than the direct Classic path.
-        if !player.isPlaying && queued >= (stretch == nil ? 3 : 8) { player.play() }
+        // Startup work can delay delivery beyond three guest frames. Prime by audio
+        // duration, not chunk count, so small buffers do not start a choppy prefix.
+        // This buffers sound only; video presentation remains immediate.
+        let primed = stretch == nil ? Double(queuedFrames) / format.sampleRate >= 0.12 : queued >= 8
+        if !player.isPlaying && primed { player.play() }
     }
 
     func finish() {
@@ -136,5 +145,6 @@ final class ClassicAudio {
         player.stop()
         engine.stop()
         queued = 0
+        queuedFrames = 0
     }
 }
