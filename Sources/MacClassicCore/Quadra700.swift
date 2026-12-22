@@ -383,6 +383,8 @@ public struct Quadra700Bus: M68KBus {
     public var via2 = VIA6522()
     public var adb = ADBTransceiver()
     public var easc = EASC()
+    /// Changes on both board reset and the guest's RESET instruction.
+    public private(set) var audioResetGeneration: UInt64 = 0
     public var mcu = MemoryControlUnit()
     /// Z85C30 at $5000C000: A1 selects channel (0 = B), A2 data (MAME dc_ab_r/w on D8–D15).
     public var scc = SCC8530(permissive: true)
@@ -720,6 +722,7 @@ public struct Quadra700Bus: M68KBus {
     /// CPU RESET reinitializes the VIAs, ADB and RTC serial state, not RAM or the CPU;
     /// board reset additionally restores the overlay in Quadra700.reset().
     public mutating func resetDevices() {
+        audioResetGeneration &+= 1
         adb.reset(via: &via1)
         via1.reset()
         via2.reset()
