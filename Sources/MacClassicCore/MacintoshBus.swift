@@ -17,6 +17,7 @@ public enum MacintoshBusError: Error, Equatable {
 public struct MacintoshBus: M68KBus {
     public static let romSize = 512 * 1024
     public static let ramSize = 4 * 1024 * 1024
+    public static let supportedRAMMegabytes = [1, 2, 4]
     /// Below the 68000 autovector range at $FFFFF0, which stays undecoded here.
     public static let absentHighMemory: Range<UInt32> = 0xF00000..<0xFFFFF0
     /// The 6522 VIA at $E80000–$EFFFFF.
@@ -52,7 +53,8 @@ public struct MacintoshBus: M68KBus {
         return via
     }()
     private let rom: [UInt8]
-    private var ram = [UInt8](repeating: 0, count: ramSize)
+    private var ram: [UInt8]
+    public var installedRAMSize: Int { ram.count }
     public let videoMode: ClassicVideoMode
     private var videoRAM: [UInt8]
     public var displayWidth: Int { videoMode.width }
@@ -66,7 +68,7 @@ public struct MacintoshBus: M68KBus {
     public var screenBase: UInt32 {
         if videoMode != .classic { return ClassicVideoMode.videoBase }
         let main = (via.outputA | ~via.directionA) & 0x40 != 0
-        return UInt32(Self.ramSize - (main ? 0x5900 : 0xD900))
+        return UInt32(ram.count - (main ? 0x5900 : 0xD900))
     }
 
     /// Packed physical scanout, copied without expanding each bit into a host pixel.
@@ -103,7 +105,7 @@ public struct MacintoshBus: M68KBus {
     public func soundLevel(scanline: Int) -> Float {
         precondition((0..<370).contains(scanline))
         guard via.directionB & 0x80 != 0, via.outputB & 0x80 == 0 else { return 0 }
-        let sample = ram[Self.ramSize - 0x300 + scanline * 2]
+        let sample = ram[ram.count - 0x300 + scanline * 2]
         let volume = via.outputA & via.directionA & 7
         let conductance: Float = 1 / 470 + (volume & 1 != 0 ? 1 / 470 : 0)
             + (volume & 2 != 0 ? 1 / 150 : 0) + (volume & 4 != 0 ? 1 / 68 : 0)
@@ -111,7 +113,9 @@ public struct MacintoshBus: M68KBus {
         return (Float(sample) + 97) / 352 * conductance / maximum
     }
 
-    public init(rom: [UInt8], videoMode: ClassicVideoMode = .classic) throws {
+    public init(rom: [UInt8], videoMode: ClassicVideoMode = .classic, ramSize: Int = Self.ramSize) throws {
+        precondition(Self.supportedRAMMegabytes.contains(ramSize / (1024 * 1024)) && ramSize % (1024 * 1024) == 0)
+        ram = [UInt8](repeating: 0, count: ramSize)
         guard rom.count == Self.romSize else { throw MacintoshBusError.invalidROMSize(rom.count) }
         var prepared = try videoMode.prepareROM(rom)
         // A ROM without a .Sony resource is left alone and has no floppy drives.
@@ -142,7 +146,7 @@ public struct MacintoshBus: M68KBus {
         }
         switch address {
         case 0..<0x400000:
-            return overlayEnabled ? rom[Int(address) & (Self.romSize - 1)] : ram[Int(address)]
+            return overlayEnabled ? rom[Int(address) & (Self.romSize - 1)] : ram[Int(address) % ram.count]
         case 0x400000..<0x500000:
             return rom[Int(address) & (Self.romSize - 1)]
         case Self.scsiRange:
@@ -184,7 +188,7 @@ public struct MacintoshBus: M68KBus {
             // Initial overlay policy:
             // a low-memory write reveals RAM and completes the write.
             overlayEnabled = false
-            ram[Int(address)] = value
+            ram[Int(address) % ram.count] = value
         case 0x400000..<0x500000:
             break // ROM is read-only.
         case Self.scsiRange:
