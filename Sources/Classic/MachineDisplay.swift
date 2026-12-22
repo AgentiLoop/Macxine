@@ -493,6 +493,7 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func tick() {
         guard !checkingQuit else { return }
         let output = engine.collect()
+        if output.resetAudio { audio.guestDidReset() }
         imageView.collectTransferStatus()
         for chunk in output.audio { audio.enqueue(chunk) }
         if let video = output.video { refresh(video) }
