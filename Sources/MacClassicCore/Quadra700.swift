@@ -84,7 +84,38 @@ public struct Quadra700 {
     public init(rom: [UInt8], monitor: DAFB.Monitor = .hiRes640x480,
                 maximumColors: MaximumColors = .millions, processor: Processor = .mc68040,
                 jit: Bool = false, idleSkip: Bool = false, ramSize: Int = Quadra700Bus.ramSize) throws {
+        if ramSize > 68 * 1024 * 1024 {
+            let digest = SHA256.hash(data: Data(rom)).map { String(format: "%02x", $0) }.joined()
+            guard digest == "c2093476e9c9a7d76973910a91fbfba23ca71163b84eb2623adf8608a6b03ed2" else {
+                throw Quadra700BusError.unsupportedRAMROM
+            }
+        }
         var prepared = try Self.prepareROM(rom, monitor: monitor, maximumColors: maximumColors)
+        if ramSize > 68 * 1024 * 1024 {
+            // Replace the sized-bank list with one contiguous emulator RAM extent. The
+            // stock MCU setup still runs; only the verified ROM's list builder changes.
+            let size = UInt32(ramSize)
+            var replacement: [UInt8] = [0x26, 0x3C,
+                UInt8(truncatingIfNeeded: size >> 24), UInt8(truncatingIfNeeded: size >> 16),
+                UInt8(truncatingIfNeeded: size >> 8), UInt8(truncatingIfNeeded: size),
+                0x2A, 0x51, 0x20, 0x4D, 0xDB, 0xC3, 0x9B, 0xC1, 0x2E, 0x4D,
+                0x2E, 0xC8, 0x2E, 0xC3, 0x70, 0xFF, 0x2E, 0xC0,
+                0x42, 0x9F, 0x30, 0x0F, 0x66, 0xFA, 0x4E, 0xF9, 0x40, 0x84, 0xBE, 0xD4]
+            let originalSum = stride(from: 0x4BEA8, to: 0x4BED4, by: 2).reduce(0) {
+                $0 + (Int(prepared[$1]) << 8 | Int(prepared[$1 + 1]))
+            }
+            let replacementSum = stride(from: 0, to: replacement.count, by: 2).reduce(0) {
+                $0 + (Int(replacement[$1]) << 8 | Int(replacement[$1 + 1]))
+            }
+            var correction = originalSum - replacementSum
+            precondition((0...4 * 0xFFFF).contains(correction))
+            for _ in 0..<4 {
+                let word = min(correction, 0xFFFF)
+                replacement += [UInt8(word >> 8), UInt8(truncatingIfNeeded: word)]
+                correction -= word
+            }
+            prepared.replaceSubrange(0x4BEA8..<0x4BED4, with: replacement)
+        }
         // Floppy images go through a replacement .Sony driver and `FloppyPort`; a ROM
         // without a .Sony resource is left alone and has no floppy drive.
         let floppy = FloppyDriver.install(in: &prepared)
@@ -338,6 +369,7 @@ private struct EventPollRoutines: M68KHostRoutines {
 public enum Quadra700BusError: Error, Equatable {
     case invalidROMSize(Int)
     case unsupportedVideoROM
+    case unsupportedRAMROM
     case unmappedRead(UInt32)
     case unmappedWrite(UInt32, UInt8)
     /// A known Quadra 700 device that this bring-up bus does not emulate yet.
@@ -368,7 +400,7 @@ public struct Quadra700Bus: M68KBus {
     /// The MCU at $5000E000 then makes the banks contiguous; see `MemoryControlUnit`.
     public static let bankASize = 4 * 1024 * 1024
     public static let bankBSize = 32 * 1024 * 1024
-    public static let supportedRAMMegabytes = [4, 8, 20, 36, 68]
+    public static let supportedRAMMegabytes = [4, 8, 20, 36, 68, 128, 256, 512]
     public static let bankWindow: UInt32 = 0x0400_0000
     public static let romSize = 1024 * 1024
     public static let ioRange: Range<UInt32> = 0x5000_0000..<0x6000_0000
@@ -440,7 +472,8 @@ public struct Quadra700Bus: M68KBus {
     func ramIndex(_ address: UInt32) -> Int? {
         if mcu.contiguous { return address < UInt32(ram.count) ? Int(address) : nil }
         if address < Self.bankWindow { return Int(address % UInt32(Self.bankASize)) }
-        let expansion = ram.count - Self.bankASize
+        // Extended capacities retain a stock 64 MiB probe bank until MCU setup.
+        let expansion = min(ram.count - Self.bankASize, Int(Self.bankWindow))
         if expansion > 0 && address < 2 * Self.bankWindow {
             return Self.bankASize + Int((address - Self.bankWindow) % UInt32(expansion))
         }
