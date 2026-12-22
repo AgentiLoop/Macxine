@@ -219,36 +219,6 @@ extension MachineEngine {
     var hasAbsolutePointer: Bool { false }
 }
 
-/// Coalesces short drawing bursts without waiting indefinitely for an idle guest.
-struct FrameBatch {
-    private var latest: PackedFramebuffer?
-    private var pending = false
-    private var firstChange = 0.0
-    private var lastChange = 0.0
-    private var immediate = false
-
-    mutating func submit(_ frame: PackedFramebuffer, at time: TimeInterval) {
-        guard latest != frame else { return }
-        let modeChanged = latest.map {
-            $0.width != frame.width || $0.height != frame.height ||
-            $0.rowBytes != frame.rowBytes || $0.bitsPerPixel != frame.bitsPerPixel ||
-            $0.palette != frame.palette
-        } ?? true
-        if !pending { firstChange = time }
-        immediate = immediate || modeChanged
-        latest = frame
-        lastChange = time
-        pending = true
-    }
-
-    mutating func take(at time: TimeInterval) -> PackedFramebuffer? {
-        guard pending, immediate || time - lastChange >= 1.0 / 30 || time - firstChange >= 0.05 else { return nil }
-        pending = false
-        immediate = false
-        return latest
-    }
-}
-
 /// Runs a machine on its own thread at its emulated rate, so that drawing, AppKit events
 /// and audio scheduling on the main thread neither slow the CPU nor wait behind it. The
 /// main thread only exchanges input, frames, audio and status through `lock`.
@@ -375,7 +345,6 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
         var mouseDown = false
         var mousePacingUntil = 0.0
         var lastTurboFrame = 0.0
-        var frames = FrameBatch()
         do {
             while true {
                 let state: (inputs: [EmulatorInput], turbo: Bool)? = lock.withLock {
@@ -402,7 +371,6 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                     }
                 }
                 if handle(state.inputs) {
-                    frames = FrameBatch()
                     // A restart moves the machine's own count back to zero.
                     let now = DriveStatus(machine)
                     lock.withLock { drives = now }
@@ -459,13 +427,9 @@ final class MachineEmulator<Machine: EmulatedMachine>: MachineEngine, @unchecked
                     capture = now - lastTurboFrame >= 1.0 / 60
                     if capture { lastTurboFrame = now }
                 }
-                // Replace intermediate redraws, not guest execution or audio. The mailbox
-                // also keeps the newest completed batch if the main thread is busy.
-                let capturedAt = ProcessInfo.processInfo.systemUptime
-                if capture, let picture = machine.capture(into: framePool) {
-                    frames.submit(picture, at: capturedAt)
-                }
-                let picture = frames.take(at: capturedAt)
+                // Publish each capture immediately; replace stale unread frames rather
+                // than delaying the guest or queuing frames behind a busy main thread.
+                let picture = capture ? machine.capture(into: framePool) : nil
                 let driveStatus = frameEnd ? DriveStatus(machine) : nil
                 lock.withLock {
                     // Bounded if the main thread stalls; ClassicAudio drops excess anyway.
