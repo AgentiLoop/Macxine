@@ -17,6 +17,26 @@ enum MachineModel: String, CaseIterable {
         }
     }
     var romSize: Int { self == .quadra700 ? Quadra700Bus.romSize : MacintoshBus.romSize }
+    var ramSizes: [Int] {
+        switch self {
+        case .classic: return MacintoshBus.supportedRAMMegabytes
+        case .classicII: return ClassicIIBus.supportedRAMMegabytes
+        case .quadra700: return Quadra700Bus.supportedRAMMegabytes
+        }
+    }
+
+    var defaultRAMMegabytes: Int {
+        switch self {
+        case .classic: return 4
+        case .classicII: return 10
+        case .quadra700: return 36
+        }
+    }
+
+    var rememberedRAMMegabytes: Int {
+        let saved = UserDefaults.standard.integer(forKey: "RAM.\(rawValue)")
+        return ramSizes.contains(saved) ? saved : defaultRAMMegabytes
+    }
     /// Screen sizes, the machine's own first.
     var resolutions: [String] {
         switch self {
@@ -135,14 +155,26 @@ struct MachineSetup {
     var mc68060 = false
     /// Run the Quadra's 68040 with compiled blocks (`--jit`).
     var jit = false
+    var ramMegabytes: Int?
+    var effectiveRAMMegabytes: Int { ramMegabytes ?? model.defaultRAMMegabytes }
+
+    private func ramBytes() throws -> Int {
+        guard model.ramSizes.contains(effectiveRAMMegabytes) else {
+            throw SetupError.unsupportedRAM(effectiveRAMMegabytes, model)
+        }
+        return effectiveRAMMegabytes * 1024 * 1024
+    }
 
     enum SetupError: LocalizedError {
         case notAROM(URL, size: Int, MachineModel)
         case invalidChecksum(URL)
+        case unsupportedRAM(Int, MachineModel)
         case screenNeedsOtherROM(URL, String, MachineModel)
 
         var errorDescription: String? {
             switch self {
+            case .unsupportedRAM(let size, let model):
+                return "\(model.name) does not support \(size) MB. Choose \(model.ramSizes.map(String.init).joined(separator: ", ")) MB."
             case .invalidChecksum(let url):
                 return "\(url.lastPathComponent) failed its ROM checksum. Choose an unmodified ROM dump."
             case .notAROM(let url, let size, let model):
@@ -183,7 +215,7 @@ struct MachineSetup {
         let resolution = resolution ?? model.resolutions[0]
         guard let mode = ClassicVideoMode(rawValue: resolution) else { throw SetupError.screenNeedsOtherROM(rom, resolution, model) }
         do {
-            return try MacintoshClassic(rom: romBytes(), videoMode: mode)
+            return try MacintoshClassic(rom: romBytes(), videoMode: mode, ramSize: ramBytes())
         } catch ClassicVideoMode.PatchError.unsupportedROM {
             throw SetupError.screenNeedsOtherROM(rom, resolution, model)
         }
@@ -193,13 +225,14 @@ struct MachineSetup {
         guard resolution == nil || resolution == model.resolutions[0] else {
             throw SetupError.screenNeedsOtherROM(rom, resolution ?? "", model)
         }
-        return try MacintoshClassicII(rom: romBytes())
+        return try MacintoshClassicII(rom: romBytes(), ramSize: ramBytes())
     }
 
     func quadra() throws -> Quadra700 {
         do {
             return try Quadra700(rom: romBytes(), monitor: DAFB.Monitor(resolution: resolution ?? model.resolutions[0]) ?? .hiRes640x480,
-                                 maximumColors: maximumColors, processor: mc68060 ? .mc68060 : cpuUpgrade ? .quadDoubler : .mc68040, jit: jit, idleSkip: true)
+                                 maximumColors: maximumColors, processor: mc68060 ? .mc68060 : cpuUpgrade ? .quadDoubler : .mc68040, jit: jit, idleSkip: true,
+                                 ramSize: ramBytes())
         } catch Quadra700BusError.unsupportedVideoROM {
             throw SetupError.screenNeedsOtherROM(rom, resolution ?? model.resolutions[0], model)
         }
