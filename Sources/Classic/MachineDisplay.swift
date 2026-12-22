@@ -424,11 +424,13 @@ final class MachineDisplay: NSObject, NSApplicationDelegate, NSWindowDelegate {
         defaults.set(setup.cpuUpgrade, forKey: "CPUUpgrade.\(model)")
         defaults.set(setup.mc68060, forKey: "MC68060.\(model)")
         defaults.set(setup.jit, forKey: "JIT.\(model)")
+        defaults.set(setup.effectiveRAMMegabytes, forKey: "RAM.\(model)")
         defaults.set(media.second?.path, forKey: "SecondDisk.\(model)")
         for drive in media.floppies.indices {
             defaults.set(media.floppies[drive]?.path, forKey: "Floppy\(drive).\(model)")
         }
         var parts = [engine.machineName + (upgradeName.map { " + " + $0 } ?? "")]
+        parts.append("\(setup.effectiveRAMMegabytes) MB RAM")
         if let boot = media.boot { parts.append("HD: " + boot.lastPathComponent) }
         if let second = media.second { parts.append("HD2: " + second.lastPathComponent) }
         if drives.hasFloppyDrive {
