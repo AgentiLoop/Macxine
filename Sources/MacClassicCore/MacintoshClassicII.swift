@@ -31,8 +31,8 @@ public struct MacintoshClassicII {
     private var pendingRoot: UInt64?
     private var pendingRootDelay = 0
 
-    public init(rom: [UInt8]) throws {
-        bus = try ClassicIIBus(rom: rom)
+    public init(rom: [UInt8], ramSize: Int = ClassicIIBus.ramSize) throws {
+        bus = try ClassicIIBus(rom: rom, ramSize: ramSize)
         try reset()
     }
 
@@ -198,6 +198,7 @@ public struct EagleSound: Equatable, Sendable {
 public struct ClassicIIBus: M68KBus {
     public static let romSize = 512 * 1024
     public static let ramSize = 10 * 1024 * 1024
+    public static let supportedRAMMegabytes = [2, 4, 6, 10]
     /// MACCLASSIC_SCSI_TRACE=1 logs NCR 5380 register traffic (bring-up diagnostic).
     static let traceSCSI = ProcessInfo.processInfo.environment["MACCLASSIC_SCSI_TRACE"] != nil
     static let megabyte = 1024 * 1024
@@ -206,7 +207,8 @@ public struct ClassicIIBus: M68KBus {
     /// The screen's place in the soldered bank (MAME eagle_device::screen_update).
     static let screenOffset = 0x1F9A80
 
-    public private(set) var ram = [UInt8](repeating: 0, count: ramSize)
+    public private(set) var ram: [UInt8]
+    public var installedRAMSize: Int { ram.count }
     public let rom: [UInt8]
     public var overlayEnabled = true
     /// The pseudo-VIA's RAM configuration register.
@@ -240,7 +242,9 @@ public struct ClassicIIBus: M68KBus {
         return rom
     }
 
-    public init(rom: [UInt8]) throws {
+    public init(rom: [UInt8], ramSize: Int = Self.ramSize) throws {
+        precondition(Self.supportedRAMMegabytes.contains(ramSize / Self.megabyte) && ramSize % Self.megabyte == 0)
+        ram = [UInt8](repeating: 0, count: ramSize)
         guard rom.count == Self.romSize else { throw ClassicIIBusError.invalidROMSize(rom.count) }
         var prepared = Self.prepareROM(rom)
         hasFloppyDrive = FloppyDriver.install(in: &prepared)
@@ -344,7 +348,8 @@ public struct ClassicIIBus: M68KBus {
             let size = (configuration & 0x20 != 0 ? 2 : 4) * Self.megabyte
             if address >= board && address < board + size { return address - board }
         }
-        return code != 0 ? 2 * Self.megabyte + address : nil
+        let expansion = ram.count - 2 * Self.megabyte
+        return code != 0 && expansion > 0 ? 2 * Self.megabyte + address % expansion : nil
     }
 
     public mutating func readByte(at address: UInt32) throws -> UInt8 {
