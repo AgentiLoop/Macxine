@@ -64,8 +64,14 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
             entry.tag = index
             return entry
         }
+        let ram = Set(MachineModel.allCases.flatMap(\.ramSizes)).sorted().map { size -> NSMenuItem in
+            let entry = item("\(size) MB", #selector(chooseRAM(_:)))
+            entry.tag = size
+            return entry
+        }
         add("Machine", [
             submenu("Model", models),
+            submenu("RAM", ram),
             submenu("ROM", [romItem, .separator(), item("Choose ROM…", #selector(chooseROM)), recent("RecentROMs")]),
             .separator(),
             floppyDrive(0),
@@ -105,6 +111,9 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
+        case #selector(chooseRAM(_:)):
+            menuItem.state = menuItem.tag == setup.effectiveRAMMegabytes ? .on : .off
+            return setup.model.ramSizes.contains(menuItem.tag)
         case #selector(chooseFloppy(_:)), #selector(newFloppy(_:)), #selector(insertRecentFloppy(_:)): return drives.hasFloppyDrive
         case #selector(ejectFloppy(_:)): return media.floppies[menuItem.tag] != nil
         case #selector(ejectCD): return media.cd != nil
@@ -244,6 +253,11 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         changeROM(to: setup.rom, resolution: size)
     }
 
+    @objc func chooseRAM(_ sender: NSMenuItem) {
+        guard setup.model.ramSizes.contains(sender.tag), sender.tag != setup.effectiveRAMMegabytes else { return }
+        changeROM(to: setup.rom, ramMegabytes: sender.tag)
+    }
+
     /// A processor is changed with the Macintosh switched off, like its ROM.
     @objc func toggleCPUUpgrade() {
         if setup.model.cpuUpgrade != nil { changeROM(to: setup.rom, cpuUpgrade: !setup.cpuUpgrade) }
@@ -259,9 +273,10 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         if MachineModel.supportsJIT(setup.model) { changeROM(to: setup.rom, jit: !setup.jit) }
     }
 
-    func changeROM(to url: URL, resolution: String? = nil, cpuUpgrade: Bool? = nil, jit: Bool? = nil, mc68060: Bool? = nil) {
+    func changeROM(to url: URL, resolution: String? = nil, cpuUpgrade: Bool? = nil, jit: Bool? = nil, mc68060: Bool? = nil, ramMegabytes: Int? = nil) {
         var new = setup
         new.rom = url
+        if let ramMegabytes { new.ramMegabytes = ramMegabytes }
         if let resolution { new.resolution = resolution }
         if let cpuUpgrade { new.cpuUpgrade = cpuUpgrade; if cpuUpgrade { new.mc68060 = false } }
         if let mc68060 { new.mc68060 = mc68060; if mc68060 { new.cpuUpgrade = false } }
@@ -274,10 +289,12 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         }
         let unsaved = stopped == nil && !(drives.disksClean && !drives.floppyHeld.contains(true))
         let upgrade = new.model.cpuUpgrade?.short ?? ""
-        let question = mc68060.map { "\($0 ? "Fit the 68060 upgrade (50 MHz MC68060)" : "Take out the 68060 upgrade") and restart the Macintosh?" } ?? jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
+        let hardwareQuestion = mc68060.map { "\($0 ? "Fit the 68060 upgrade (50 MHz MC68060)" : "Take out the 68060 upgrade") and restart the Macintosh?" } ?? jit.map { "\($0 ? "Turn on" : "Turn off") the 68040 JIT compiler and restart the Macintosh?" }
             ?? (cpuUpgrade == nil ? "Use \(url.lastPathComponent) and restart the Macintosh?"
                 : "\(new.cpuUpgrade ? "Fit" : "Take out") the \(upgrade) and restart the Macintosh?")
-        let reason = mc68060 != nil ? "The processor is changed with the Macintosh switched off. The 68060 runs 3 times the stock 68040's instructions: twice the clock, at 1.5 times the work per clock. It is an emulator option; no 68060 card was made for the Quadra 700."
+        let question = ramMegabytes.map { "Use \($0) MB of RAM and restart the Macintosh?" } ?? hardwareQuestion
+        let reason = ramMegabytes != nil ? "RAM is resized with the Macintosh switched off. Shut down Mac OS first to avoid losing unsaved work."
+            : mc68060 != nil ? "The processor is changed with the Macintosh switched off. The 68060 runs 3 times the stock 68040's instructions: twice the clock, at 1.5 times the work per clock. It is an emulator option; no 68060 card was made for the Quadra 700."
             : jit != nil ? "The JIT compiler translates 68040 code into Apple silicon code from power-on. It is experimental."
             : cpuUpgrade == nil ? "The ROM is read when the Macintosh is switched on."
             : "The processor is changed with the Macintosh switched off."
@@ -291,7 +308,9 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
         machine.takeMedia(from: engine.media)
         install(machine, setup: new)
         new.model.remember(rom: url)
-        if let mc68060 {
+        if let ramMegabytes {
+            log.write("RAM changed to \(ramMegabytes) MB. Macintosh restarted.")
+        } else if let mc68060 {
             log.write("68060 upgrade \(mc68060 ? "fitted" : "taken out"). Macintosh restarted.")
         } else if let jit {
             log.write("68040 JIT compiler \(jit ? "on" : "off"). Macintosh restarted.")
@@ -313,7 +332,8 @@ extension MachineDisplay: NSMenuDelegate, NSMenuItemValidation {
                                maximumColors: setup.maximumColors,
                                cpuUpgrade: model.cpuUpgrade != nil && UserDefaults.standard.bool(forKey: "CPUUpgrade.\(model.rawValue)"),
                                mc68060: model == .quadra700 && UserDefaults.standard.bool(forKey: "MC68060.\(model.rawValue)"),
-                               jit: MachineModel.supportsJIT(model) && UserDefaults.standard.bool(forKey: "JIT.\(model.rawValue)"))
+                               jit: MachineModel.supportsJIT(model) && UserDefaults.standard.bool(forKey: "JIT.\(model.rawValue)"),
+                               ramMegabytes: model.rememberedRAMMegabytes)
         let machine: any MachineEngine
         do { machine = try new.engine(limit: limit, turbo: UserDefaults.standard.bool(forKey: "Turbo.\(model.rawValue)")) } catch {
             return alert("The \(model.name) cannot start from \(rom.lastPathComponent)", error.localizedDescription)
