@@ -83,12 +83,12 @@ public struct Quadra700 {
 
     public init(rom: [UInt8], monitor: DAFB.Monitor = .hiRes640x480,
                 maximumColors: MaximumColors = .millions, processor: Processor = .mc68040,
-                jit: Bool = false, idleSkip: Bool = false) throws {
+                jit: Bool = false, idleSkip: Bool = false, ramSize: Int = Quadra700Bus.ramSize) throws {
         var prepared = try Self.prepareROM(rom, monitor: monitor, maximumColors: maximumColors)
         // Floppy images go through a replacement .Sony driver and `FloppyPort`; a ROM
         // without a .Sony resource is left alone and has no floppy drive.
         let floppy = FloppyDriver.install(in: &prepared)
-        bus = try Quadra700Bus(rom: prepared)
+        bus = try Quadra700Bus(rom: prepared, ramSize: ramSize)
         bus.hasFloppyDrive = floppy
         bus.video.monitor = monitor
         self.processor = processor
@@ -368,12 +368,14 @@ public struct Quadra700Bus: M68KBus {
     /// The MCU at $5000E000 then makes the banks contiguous; see `MemoryControlUnit`.
     public static let bankASize = 4 * 1024 * 1024
     public static let bankBSize = 32 * 1024 * 1024
+    public static let supportedRAMMegabytes = [4, 8, 20, 36, 68]
     public static let bankWindow: UInt32 = 0x0400_0000
     public static let romSize = 1024 * 1024
     public static let ioRange: Range<UInt32> = 0x5000_0000..<0x6000_0000
     /// Apple OUI 00:05:02 followed by an arbitrary, fixed station address.
     public static let ethernetAddress: [UInt8] = [0x00, 0x05, 0x02, 0x12, 0x34, 0x56]
     public private(set) var ram: [UInt8]
+    public var installedRAMSize: Int { ram.count }
     public let rom: [UInt8]
     public private(set) var overlayEnabled = true
     /// VIA1: PA reads $C0 | diagnostic-mode-disabled bit; PB3 high = no ADB interrupt;
@@ -409,10 +411,11 @@ public struct Quadra700Bus: M68KBus {
     /// The highest autovector level requested: SCC 4, VIA2 2, VIA1 1.
     var interruptLevel: Int { scc.interruptRequested ? 4 : via2.interruptRequested ? 2 : via1.interruptRequested ? 1 : 0 }
 
-    public init(rom: [UInt8]) throws {
+    public init(rom: [UInt8], ramSize: Int = Self.ramSize) throws {
+        precondition(Self.supportedRAMMegabytes.contains(ramSize / (1024 * 1024)) && ramSize % (1024 * 1024) == 0)
         guard rom.count == Self.romSize else { throw Quadra700BusError.invalidROMSize(rom.count) }
         self.rom = rom
-        ram = [UInt8](repeating: 0, count: Self.ramSize)
+        ram = [UInt8](repeating: 0, count: ramSize)
         // Mac OS keeps local time in seconds since January 1, 1904.
         let now = Date()
         rtc.seconds = UInt32(truncatingIfNeeded: Int(now.timeIntervalSince1970) + 2_082_844_800
@@ -435,9 +438,12 @@ public struct Quadra700Bus: M68KBus {
 
     /// Physical address to RAM array index: bank A first, then bank B.
     func ramIndex(_ address: UInt32) -> Int? {
-        if mcu.contiguous { return address < UInt32(Self.ramSize) ? Int(address) : nil }
+        if mcu.contiguous { return address < UInt32(ram.count) ? Int(address) : nil }
         if address < Self.bankWindow { return Int(address % UInt32(Self.bankASize)) }
-        if address < 2 * Self.bankWindow { return Self.bankASize + Int((address - Self.bankWindow) % UInt32(Self.bankBSize)) }
+        let expansion = ram.count - Self.bankASize
+        if expansion > 0 && address < 2 * Self.bankWindow {
+            return Self.bankASize + Int((address - Self.bankWindow) % UInt32(expansion))
+        }
         return nil
     }
 
@@ -615,7 +621,7 @@ public struct Quadra700Bus: M68KBus {
     /// RAM as the guest sees it once the banks are contiguous and the ROM overlay is off:
     /// the common case, answered without the full decode.
     @inline(__always) private func isPlainRAM(_ address: UInt32, size: Int) -> Bool {
-        mcu.contiguous && (!overlayEnabled || address >= UInt32(Self.romSize)) && address <= UInt32(Self.ramSize - size)
+        mcu.contiguous && (!overlayEnabled || address >= UInt32(Self.romSize)) && address <= UInt32(ram.count - size)
     }
 
     /// The VRAM offset of a `size`-byte access that lies wholly inside VRAM. Word and long
