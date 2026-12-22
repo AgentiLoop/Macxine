@@ -346,7 +346,7 @@ public struct ClassicIIBus: M68KBus {
         let board = [0, 2, 4, 8][code] * Self.megabyte
         if code != 3 {
             let size = (configuration & 0x20 != 0 ? 2 : 4) * Self.megabyte
-            if address >= board && address < board + size { return address - board }
+            if address >= board && address < board + size { return (address - board) % (2 * Self.megabyte) }
         }
         let expansion = ram.count - 2 * Self.megabyte
         return code != 0 && expansion > 0 ? 2 * Self.megabyte + address % expansion : nil
