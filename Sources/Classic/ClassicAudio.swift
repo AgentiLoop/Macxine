@@ -12,6 +12,9 @@ final class ClassicAudio {
     private let stretch: AVAudioUnitTimePitch?
     private var queued = 0
     private var queuedFrames = 0
+    private var collectingStartup: Bool
+    private var startupSamples: [Float] = []
+    private var startupSilentFrames = 0
     private var generation = 0
     private var connected = false
     /// Between `start` and `stop`: the engine should be running, whatever the output does.
@@ -23,9 +26,10 @@ final class ClassicAudio {
     var report: (String) -> Void = { _ in }
 
     init(sampleRate: Double = MacintoshClassic.audioSampleRate, channels: AVAudioChannelCount = 1,
-         timeStretch: Bool = false) {
+         timeStretch: Bool = false, bufferStartup: Bool = false) {
         format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels)!
         stretch = timeStretch ? AVAudioUnitTimePitch() : nil
+        collectingStartup = bufferStartup
     }
 
     /// Source buffers waiting for the time stretcher, or pending playback without it.
@@ -71,6 +75,9 @@ final class ClassicAudio {
         player.stop()
         queued = 0
         queuedFrames = 0
+        collectingStartup = false
+        startupSamples.removeAll(keepingCapacity: true)
+        startupSilentFrames = 0
         try run()
     }
 
@@ -94,6 +101,20 @@ final class ClassicAudio {
             nextAttempt = now + 2
             guard (try? restart()) != nil else { return }
             report("Sound restarted.")
+        }
+        // A slow guest can generate the boot chime far below real time. A small
+        // playback prefill cannot fix that sustained deficit. Collect the first
+        // sound through its trailing silence, then play it at its native rate.
+        if collectingStartup {
+            let audible = samples.contains { abs($0) > 0.0005 }
+            guard audible || !startupSamples.isEmpty else { return }
+            startupSamples.append(contentsOf: samples)
+            startupSilentFrames = audible ? 0 : startupSilentFrames + samples.count / Int(format.channelCount)
+            if Double(startupSilentFrames) / format.sampleRate >= 0.1 ||
+                Double(startupSamples.count / Int(format.channelCount)) / format.sampleRate >= 4 {
+                flushStartup()
+            }
+            return
         }
         // `queued` counts buffers until they have played, so at the start it also holds the
         // output device's latency. A full queue sheds silence to keep latency down, never
@@ -133,7 +154,17 @@ final class ClassicAudio {
         if !player.isPlaying && primed { player.play() }
     }
 
+    private func flushStartup() {
+        collectingStartup = false
+        let samples = startupSamples
+        startupSamples.removeAll(keepingCapacity: false)
+        startupSilentFrames = 0
+        enqueue(samples)
+        if queued > 0 && !player.isPlaying { player.play() }
+    }
+
     func finish() {
+        if collectingStartup { flushStartup() }
         if queued > 0 && !player.isPlaying { player.play() }
     }
 
@@ -146,5 +177,8 @@ final class ClassicAudio {
         engine.stop()
         queued = 0
         queuedFrames = 0
+        collectingStartup = false
+        startupSamples.removeAll(keepingCapacity: false)
+        startupSilentFrames = 0
     }
 }
