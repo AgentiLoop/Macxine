@@ -10,6 +10,7 @@ final class ClassicAudio {
     /// Optional pitch-preserving rate change, for machines whose emulated time does not
     /// keep up with (or runs ahead of) real time.
     private let stretch: AVAudioUnitTimePitch?
+    private let bufferStartup: Bool
     private var queued = 0
     private var queuedFrames = 0
     private var collectingStartup: Bool
@@ -29,6 +30,7 @@ final class ClassicAudio {
          timeStretch: Bool = false, bufferStartup: Bool = false) {
         format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels)!
         stretch = timeStretch ? AVAudioUnitTimePitch() : nil
+        self.bufferStartup = bufferStartup
         collectingStartup = bufferStartup
     }
 
@@ -37,6 +39,18 @@ final class ClassicAudio {
 
     /// Playback speed relative to the generated audio, pitch preserved (timeStretch only).
     func setRate(_ rate: Float) { stretch?.rate = rate }
+
+    /// The guest reset its sound hardware. Old completion callbacks and samples
+    /// belong to the previous boot, even if the host audio engine kept running.
+    func guestDidReset() {
+        generation += 1
+        player.stop()
+        queued = 0
+        queuedFrames = 0
+        startupSamples.removeAll(keepingCapacity: true)
+        startupSilentFrames = 0
+        collectingStartup = bufferStartup
+    }
 
     /// Starts playing. If this throws, `enqueue` goes on trying while there is sound.
     func start() throws {
@@ -75,9 +89,7 @@ final class ClassicAudio {
         player.stop()
         queued = 0
         queuedFrames = 0
-        collectingStartup = false
-        startupSamples.removeAll(keepingCapacity: true)
-        startupSilentFrames = 0
+        // A device change must not abandon a chime still being collected.
         try run()
     }
 
