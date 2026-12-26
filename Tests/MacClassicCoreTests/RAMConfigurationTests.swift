@@ -60,7 +60,27 @@ import MacClassicCore
     for megabytes in Quadra700Bus.supportedRAMMegabytes {
         let bytes = megabytes * 1024 * 1024
         var machine = try Quadra700(rom: rom, jit: true, idleSkip: true, ramSize: bytes)
-        let deadline = ProcessInfo.processInfo.systemUptime + 35
+        if megabytes == 512 {
+            let traceDeadline = ProcessInfo.processInfo.systemUptime + 180
+            var previous: UInt32 = 0
+            var recent: [UInt32] = []
+            for instruction in 0..<2_000_000_000 {
+                let pc = machine.cpu.programCounter
+                if (0x4084_A7D4..<0x4084_B078).contains(pc) {
+                    print("RAM diagnostic entry previous=\(String(previous, radix: 16)) pc=\(String(pc, radix: 16)) D=\((0..<8).map { String(machine.cpu[data: $0], radix: 16) }) A=\((0..<8).map { String(machine.cpu[address: $0], radix: 16) }) recent=\(recent.map { String($0, radix: 16) })")
+                    break
+                }
+                if instruction % 1_000_000 == 0 {
+                    if ProcessInfo.processInfo.systemUptime >= traceDeadline { break }
+                    print("RAM trace instructions=\(instruction) pc=\(String(pc, radix: 16))")
+                }
+                if recent.count == 32 { recent.removeFirst() }
+                recent.append(pc)
+                previous = pc
+                try machine.step()
+            }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + max(35, Double(megabytes) / 4)
         var detected: UInt32 = 0
         repeat {
             try machine.run(instructions: 1_000_000)
